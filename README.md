@@ -25,7 +25,7 @@
 ## Documentation
 
 WinSCP's own documentation covers everything NixSCP shares with WinSCP. The features NixSCP adds are documented in
-[docs/](docs/README.md): [Agent Access](docs/agent-access.md), [MCP server](docs/mcp.md),
+[docs/](docs/README.md): [Running nixscp from the terminal](docs/command-line.md), [Agent Access](docs/agent-access.md), [MCP server](docs/mcp.md),
 [Tunnels](docs/tunnels.md), [Cloud sync](docs/cloud-sync.md), [Local encryption](docs/encryption.md),
 [Teams](docs/teams.md), [New-release check](docs/updates.md) and
 [Differences from WinSCP](docs/differences-from-winscp.md). Online: [nixscp.com/docs](https://nixscp.com/docs).
@@ -110,6 +110,8 @@ Release packages use your desktop icon theme. The AppImage bundles Qt, libssh an
 
 On Windows, the installer can add `nixscp-cli` to `PATH`; the portable zip runs from any folder. Settings are stored in `%APPDATA%\NixSCP`.
 
+Typing `nixscp` in a terminal does nothing on macOS, or with the AppImage or the Windows zip, until the program is on your `PATH`: see [docs/command-line.md](docs/command-line.md).
+
 **macOS (new, not signed yet):** open the `.dmg` and drag NixSCP to Applications. The app is not yet signed with an Apple Developer ID or notarized (we are working on it), so macOS blocks the first start: right-click NixSCP › **Open** › **Open**, or System Settings › Privacy & Security › **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NixSCP.app`). The source code it is built from is right here, and the build runs on GitHub Actions, so you can review both. Settings are stored in `~/Library/Application Support/NixSCP`. For Agent Access and scripts, link the command line tools: `sudo ln -sf /Applications/NixSCP.app/Contents/MacOS/NixSCP /usr/local/bin/nixscp` (and `nixscp-cli` likewise).
 
 **Android (new):** a companion app for phones and tablets on the same core: saved sites with search and favourites, the phone's files and the server's side by side (two panes on foldables and tablets), a transfer queue that keeps going in the background, a terminal (top, htop, vi), an editor, SSH keys, and NixSCP Pro sync, encryption and Teams. It is not on Google Play yet: download the `.apk` on the phone, open it and allow installing from this source when Android asks. Updates install over it the same way. Details: [packaging/android/README.md](packaging/android/README.md).
@@ -193,7 +195,7 @@ Free for everyone. Requires NixSCP running, with your saved passwords encrypted:
 
 ## Site notes
 
-Every site has a **note** in the Login dialog: where the logs are, what not to restart, who to call. **New Note**, below **New Site** at the top of the site list, adds note items that need no server. Notes sync with your sites; on a team site an owner or admin can share the note with the team and let members edit it too, each edit encrypted and signed by its author. Agents read or change a note only when you tick **Allow Agent Access** / **Allow Agent Edit** above it. See [Agent Access](docs/agent-access.md#site-notes) and [Teams](docs/teams.md#notes).
+Every site has a **note** in the Login dialog: where the logs are, what not to restart, who to call. **New Note**, below **New Site** at the top of the site list, adds note items that need no server. Notes sync with your sites; on a team site an owner or admin can share the note with the team and let members edit it too, each edit encrypted and signed by its author. Agents read or change a note only when you tick **Read note** / **Write note** above it (with the site's **Edit**, kept by **Save**). See [Agent Access](docs/agent-access.md#site-notes) and [Teams](docs/teams.md#notes).
 
 ## Tunnels
 
