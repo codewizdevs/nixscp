@@ -23,8 +23,8 @@ LLVM="$SDK/llvm-mingw"
 # What the release is built from, as in .github/workflows/macos.yml: the sources
 # in the SDK match their published hashes, and the libraries report these versions
 QT_VERSION=6.10.2
-OPENSSL_VERSION=3.5.9
-OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+OPENSSL_VERSION=3.5.10
+OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 LIBSSH_VERSION=0.11.5
 LIBSSH_SHA256=6898ba9dd836d618b71dc7a4bb786a502c173cef5cafbf20fe5e0567ba4ea30c
 [ "$(basename "$(dirname "$QT")")" = "$QT_VERSION" ] || { echo "build-windows: expected Qt $QT_VERSION in $SDK/qt" >&2; exit 1; }

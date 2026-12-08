@@ -137,6 +137,15 @@ private:
   QPushButton * EditButton;
   QToolButton * AdvancedButton;
   QPushButton * AgentAccessButton;
+  // the name agents use for the site, its permissions and approval, at a
+  // glance (one line, elided; the full text in the tooltip), and a warning when
+  // another site has the same name for agents
+  class ElidedLabel * AgentInfoLabel;
+  ElidedLabel * AgentClashLabel;
+  // the same for a note item, which has no Session box
+  ElidedLabel * NoteAgentInfoLabel;
+  QLabel * NoteTeamLabel;
+  QLabel * NoteAgentsLabel;
   QPushButton * TeamButton;
   QGroupBox * NoteGroup;
   QPlainTextEdit * NoteMemo;
@@ -166,9 +175,31 @@ private:
   bool SaveNote();
   void CancelNoteEdit();
   bool EnsureNoteSaved();
-  void NoteAgentChecked(bool Write, bool Checked);
-  void NoteShareChecked(bool Checked);
-  void NoteTeamEditChecked(bool Checked);
+  // The note's checkboxes follow its editing: grayed while the site is only
+  // shown, ticked freely while it is edited (the site's Edit, or a note item's)
+  // and applied by Save, without questions; Cancel drops them
+  bool FNoteChecksStaged = false;
+  QString FNoteChecksKey;
+  bool FStagedShare = false;
+  bool FStagedTeamEdit = false;
+  bool FStagedAgentRead = false;
+  bool FStagedAgentWrite = false;
+  // what UpdateNotePanel found, for the checkboxes
+  SessionData FNoteData;
+  bool FNoteInTeam = false;
+  bool FNoteCanShare = false;
+  bool FNoteShared = false;
+  bool FNoteTeamEdit = false;
+  bool FNoteAgentWriteAllowed = false;
+  bool NoteChecksEditable() const { return IsEditable() || FNoteEditing; }
+  void UpdateNoteChecks();
+  void NoteCheckClicked(QCheckBox * Check, bool Checked);
+  // the agent checkboxes into the site's Agent Access settings
+  void ApplyNoteAgentChecks(SessionData & Data) const;
+  // Share with Team, Allow Team Edits and the note's text of a stored site, in
+  // the order that keeps the text (a note is shared with its text)
+  bool SaveNoteChanges(const QString & SiteName, const QString & Text, bool TextChanged, bool Share, bool TeamEdit);
+  void UpdateAgentInfo(const SessionData & Data);
   static QString NoteTip(const SessionData & Data);
   QPushButton * LoginButton;
   QPushButton * CloseButton;
@@ -263,7 +294,9 @@ private:
   // session editing
   void LoadContents();
   void LoadSession(const SessionData & Data);
-  void SaveSession(SessionData & Data);
+  // FromControls: the controls, even when a stored site is selected now (the
+  // tree moved away from New Site, whose values the controls still show)
+  void SaveSession(SessionData & Data, bool FromControls = false);
   bool IsEditable() const;
   void UpdateControls();
   void UpdateActions();

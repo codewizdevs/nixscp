@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(nixscp VERSION 1.3.3 LANGUAGES CXX)
+project(nixscp VERSION 1.3.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -54,14 +54,6 @@ file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/core/*.h)
 file(GLOB GUI_SOURCES CONFIGURE_DEPENDS src/gui/*.cpp src/gui/*.h)
 file(GLOB CLI_SOURCES CONFIGURE_DEPENDS src/cli/*.cpp src/cli/*.h)
 file(GLOB RESOURCE_FILES CONFIGURE_DEPENDS resources/*.qrc)
-# WinSCP's icon set (resources/icons.qrc, resources/animations.qrc) is NOT under the
-# GPL: its license (winscp-master/license.txt part B) forbids reuse in or with
-# another software. It is therefore opt-in for private builds; by default NixSCP
-# uses the desktop icon theme (src/gui/Icons.cpp falls back automatically).
-option(NIXSCP_WINSCP_ICONS "Embed WinSCP's icon set (not redistributable, see resources/icons/README)" OFF)
-if(NOT NIXSCP_WINSCP_ICONS)
-  list(FILTER RESOURCE_FILES EXCLUDE REGEX "/(icons|animations)\\.qrc$")
-endif()
 
 # Core: protocols, sessions, configuration (QtCore + QtNetwork only, no GUI)
 add_library(nixscpcore STATIC ${CORE_SOURCES})

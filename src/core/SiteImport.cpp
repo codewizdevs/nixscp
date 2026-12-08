@@ -497,7 +497,10 @@ static QString ExpandOpensshHostName(const QString & Value, const QString & Host
 // Nesting of ProxyJump hosts being resolved (ImportFromOpenssh recursion)
 static thread_local int ProxyJumpDepth = 0;
 
-static void ImportFromOpensshLines(SessionData & Data, const QList<OpensshLine> & Lines)
+// IsJump: the data of a ProxyJump host; its own ProxyJump is not followed
+// (multiple jumps are not supported, and a cyclic one must not recurse: WinSCP
+// issue 2494)
+static void ImportFromOpensshLines(SessionData & Data, const QList<OpensshLine> & Lines, bool IsJump = false)
 {
   using namespace SiteImport;
   bool SkippingSection = false;
@@ -567,7 +570,8 @@ static void ImportFromOpensshLines(SessionData & Data, const QList<OpensshLine> 
         }
         else if (Directive.compare(QStringLiteral("GSSAPIDelegateCredentials"), Qt::CaseInsensitive) == 0)
         {
-          Data.AuthGSSAPIKEX = OpensshBoolValue(Value);
+          // (WinSCP issue 2493: delegation, not key exchange)
+          Data.GSSAPIFwdTGT = OpensshBoolValue(Value);
         }
         else if (Directive.compare(QStringLiteral("Hostname"), Qt::CaseInsensitive) == 0)
         {
@@ -598,7 +602,7 @@ static void ImportFromOpensshLines(SessionData & Data, const QList<OpensshLine> 
         {
           Data.UserName = Value;
         }
-        else if (Directive.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0)
+        else if (!IsJump && (Directive.compare(QStringLiteral("ProxyJump"), Qt::CaseInsensitive) == 0))
         {
           // multiple jumps are not supported
           // (nesting limited: "Host *" with a ProxyJump, or two hosts jumping
@@ -622,7 +626,7 @@ static void ImportFromOpensshLines(SessionData & Data, const QList<OpensshLine> 
               }
               JumpData.Name = JumpData.HostName;
               ProxyJumpDepth++;
-              ImportFromOpensshLines(JumpData, Lines);
+              ImportFromOpensshLines(JumpData, Lines, true);
               ProxyJumpDepth--;
               if (!JumpUser.isEmpty())
               {

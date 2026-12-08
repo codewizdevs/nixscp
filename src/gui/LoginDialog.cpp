@@ -64,6 +64,7 @@
 #include <QVBoxLayout>
 
 #include <functional>
+#include <optional>
 #include <unistd.h>
 
 static const int ItemTypeRole = Qt::UserRole + 1;
@@ -357,6 +358,43 @@ static void ScheduleScreenshot(QWidget * Fallback)
       QCoreApplication::exit(0);
     });
 }
+
+// One line that shortens with "..." instead of wrapping (a wrapped label would
+// not grow its box); the full text is its tooltip
+class ElidedLabel : public QLabel
+{
+public:
+  explicit ElidedLabel(QWidget * Parent = nullptr) : QLabel(Parent)
+  {
+    setTextFormat(Qt::PlainText);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  }
+  void SetFullText(const QString & Text)
+  {
+    FFull = Text;
+    setToolTip(Text);
+    Elide();
+  }
+  QString FullText() const { return FFull; }
+  QSize minimumSizeHint() const override
+  {
+    QSize Size = QLabel::minimumSizeHint();
+    Size.setWidth(0);
+    return Size;
+  }
+protected:
+  void resizeEvent(QResizeEvent * Event) override
+  {
+    QLabel::resizeEvent(Event);
+    Elide();
+  }
+private:
+  QString FFull;
+  void Elide()
+  {
+    setText(fontMetrics().elidedText(FFull, Qt::ElideRight, qMax(width(), 1)));
+  }
+};
 
 static bool ScreenshotMode()
 {
@@ -771,19 +809,35 @@ void LoginDialog::CreateControls()
   SessionButtons->addWidget(AgentAccessButton);
   SessionButtons->addWidget(AdvancedButton);
   Grid->addLayout(SessionButtons, 7, 0, 1, 4);
+  // the name agents use (Agent Access...), visible without opening it
+  AgentInfoLabel = new ElidedLabel();
+  AgentInfoLabel->setObjectName(QStringLiteral("AgentInfo"));
+  Grid->addWidget(AgentInfoLabel, 8, 0, 1, 4);
+  AgentClashLabel = new ElidedLabel();
+  AgentClashLabel->setObjectName(QStringLiteral("AgentClash"));
+  AgentClashLabel->setStyleSheet(QStringLiteral("color: #b45309;"));
+  Grid->addWidget(AgentClashLabel, 9, 0, 1, 4);
 
   // The site's note: what you (or your team) need to know about the server.
   // Saved on its own with Save, without editing the site.
   NoteGroup = new QGroupBox(QStringLiteral("Note"));
   auto * NoteLayout = new QVBoxLayout(NoteGroup);
+  // a note item has no Session box: its agent name is here
+  NoteAgentInfoLabel = new ElidedLabel();
+  NoteAgentInfoLabel->setObjectName(QStringLiteral("NoteAgentInfo"));
+  NoteLayout->addWidget(NoteAgentInfoLabel);
+  // the note's settings, in two pairs: the team's, the agents'
   auto * NoteChecks = new QHBoxLayout();
-  NoteShareCheck = new QCheckBox(QStringLiteral("Share with Team"));
-  NoteTeamEditCheck = new QCheckBox(QStringLiteral("Allow Team Edits"));
-  NoteAgentReadCheck = new QCheckBox(QStringLiteral("Allow Agent Access"));
-  NoteAgentWriteCheck = new QCheckBox(QStringLiteral("Allow Agent Edit"));
+  NoteTeamLabel = new QLabel(QStringLiteral("Team:"));
+  NoteShareCheck = new QCheckBox(QStringLiteral("Share&d"));
+  NoteTeamEditCheck = new QCheckBox(QStringLiteral("&Members edit"));
+  NoteAgentsLabel = new QLabel(QStringLiteral("Agents:"));
+  NoteAgentReadCheck = new QCheckBox(QStringLiteral("Read n&ote"));
+  NoteAgentWriteCheck = new QCheckBox(QStringLiteral("&Write note"));
+  NoteChecks->addWidget(NoteTeamLabel);
   NoteChecks->addWidget(NoteShareCheck);
   NoteChecks->addWidget(NoteTeamEditCheck);
-  NoteChecks->addSpacing(12);
+  NoteChecks->addWidget(NoteAgentsLabel);
   NoteChecks->addWidget(NoteAgentReadCheck);
   NoteChecks->addWidget(NoteAgentWriteCheck);
   NoteChecks->addStretch();
@@ -794,7 +848,7 @@ void LoginDialog::CreateControls()
   NoteLayout->addWidget(NoteMemo, 1);
   auto * NoteButtons = new QHBoxLayout();
   NoteInfo = new QLabel();
-  NoteInfo->setWordWrap(true);
+  NoteInfo->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   NoteEditButton = new QPushButton(QStringLiteral("Edit"));
   NoteSaveButton = new QPushButton(QStringLiteral("Save"));
   NoteCancelButton = new QPushButton(QStringLiteral("Cancel"));
@@ -811,10 +865,12 @@ void LoginDialog::CreateControls()
   NoteAgentReadCheck->setObjectName(QStringLiteral("NoteAgentRead"));
   NoteAgentWriteCheck->setObjectName(QStringLiteral("NoteAgentWrite"));
   NoteInfo->setObjectName(QStringLiteral("NoteInfo"));
-  NoteButtons->addWidget(NoteInfo, 1);
-  NoteButtons->addWidget(NoteCancelButton);
+  // as the Session box: Save, Cancel and Edit on the left
   NoteButtons->addWidget(NoteSaveButton);
+  NoteButtons->addWidget(NoteCancelButton);
   NoteButtons->addWidget(NoteEditButton);
+  NoteButtons->addStretch();
+  NoteButtons->addWidget(NoteInfo);
   NoteLayout->addLayout(NoteButtons);
   connect(NoteEditButton, &QPushButton::clicked, this, [this]() { StartNoteEdit(); });
   connect(NoteSaveButton, &QPushButton::clicked, this, [this]()
@@ -830,10 +886,10 @@ void LoginDialog::CreateControls()
   });
   connect(NoteCancelButton, &QPushButton::clicked, this, [this]() { CancelNoteEdit(); });
   connect(NoteMemo, &QPlainTextEdit::textChanged, this, [this]() { if (FNoteEditing || !NoteMemo->isReadOnly()) UpdateNoteInfo(); });
-  connect(NoteShareCheck, &QCheckBox::clicked, this, [this](bool Checked) { NoteShareChecked(Checked); });
-  connect(NoteTeamEditCheck, &QCheckBox::clicked, this, [this](bool Checked) { NoteTeamEditChecked(Checked); });
-  connect(NoteAgentReadCheck, &QCheckBox::clicked, this, [this](bool Checked) { NoteAgentChecked(false, Checked); });
-  connect(NoteAgentWriteCheck, &QCheckBox::clicked, this, [this](bool Checked) { NoteAgentChecked(true, Checked); });
+  for (QCheckBox * Check : {NoteShareCheck, NoteTeamEditCheck, NoteAgentReadCheck, NoteAgentWriteCheck})
+  {
+    connect(Check, &QCheckBox::clicked, this, [this, Check](bool Checked) { NoteCheckClicked(Check, Checked); });
+  }
 
   SitePanel = new QWidget();
   auto * SitePanelLayout = new QVBoxLayout(SitePanel);
@@ -958,8 +1014,9 @@ void LoginDialog::CreateControls()
     }
     if (IsNewSiteNode(Previous) && FInitialized)
     {
-      // PersistNewSiteIfNeeded (controls still show New Site)
-      SaveSession(FNewSiteData);
+      // PersistNewSiteIfNeeded: the controls still show New Site, though the
+      // tree has moved on (a stored site must not be copied into New Site)
+      SaveSession(FNewSiteData, true);
     }
     if (IsNewNoteNode(Previous) && (Current != Previous))
     {
@@ -1307,51 +1364,44 @@ void LoginDialog::UpdateNotePanel(const SessionData & Data)
   NoteMemo->setPlaceholderText(SiteEditing ?
     QStringLiteral("No note yet. Write down what you need to know about this server: where its logs are, what runs there, "
       "what not to restart, who to call. It is saved with the site.") :
-    QStringLiteral("No note yet. Click Edit to write down what you need to know about this server: "
+    Data.NoteOnly ? QStringLiteral("No note yet. Click Edit below to write it.") :
+    QStringLiteral("No note yet. Click Edit above to write down what you need to know about this server: "
       "where its logs are, what runs there, what not to restart, who to call."));
-  NoteEditButton->setVisible(Stored && !FNoteEditing);
+  // one Edit for everything: a site's Edit edits its note too; a note item,
+  // which has no site settings, keeps the note's own
+  NoteEditButton->setVisible(Stored && Data.NoteOnly && !FNoteEditing);
   NoteEditButton->setEnabled(FNoteMayEdit && !FEditing);
-  NoteEditButton->setToolTip(FNoteMayEdit ? QStringLiteral("Edit the note") :
-    QStringLiteral("This site is shared by a team: only the team's owners and admins edit its note."));
+  NoteEditButton->setToolTip(FNoteMayEdit ? QStringLiteral("Edit the note and its settings") :
+    QStringLiteral("This note is shared by a team: only the team's owners and admins edit it."));
   NoteSaveButton->setVisible(FNoteEditing);
   NoteCancelButton->setVisible(FNoteEditing);
-  // the team's settings of the note
+  // the team's settings of the note and the agent ones: shown with the note,
+  // changed while it is edited
+  FNoteData = Data;
+  FNoteInTeam = View.InTeam;
+  FNoteCanShare = View.CanShare;
+  FNoteShared = View.InTeam && View.Shared;
+  FNoteTeamEdit = View.InTeam && View.TeamEdit;
+  FNoteAgentWriteAllowed = SiteEditing ? SiteNoteEditable : FNoteMayEdit;
+  // the team's pair for team sites only (as the Share with Team button)
+  for (QWidget * W : std::initializer_list<QWidget *>{NoteTeamLabel, NoteShareCheck, NoteTeamEditCheck})
   {
-    QSignalBlocker BlockShare(NoteShareCheck);
-    QSignalBlocker BlockTeamEdit(NoteTeamEditCheck);
-    NoteShareCheck->setChecked(View.InTeam && View.Shared);
-    NoteTeamEditCheck->setChecked(View.InTeam && View.TeamEdit);
+    W->setVisible((Stored || SiteEditing) && FNoteInTeam);
   }
-  NoteShareCheck->setVisible(Stored);
-  NoteTeamEditCheck->setVisible(Stored);
-  NoteShareCheck->setEnabled(View.InTeam && View.CanShare && !FNoteEditing);
-  NoteTeamEditCheck->setEnabled(View.InTeam && View.CanShare && View.Shared && !FNoteEditing);
-  NoteShareCheck->setToolTip(!View.InTeam ? QStringLiteral("Share the site with a team first (Share with Team...): then its note can be the team's.") :
-    !View.CanShare ? QStringLiteral("The team's owners and admins decide whether the note is shared.") :
-    QStringLiteral("On: everyone in the team sees this note. Off: the note is yours only, and the others lose it at their next sync."));
-  NoteTeamEditCheck->setToolTip(!View.InTeam ? QStringLiteral("Only notes shared with a team can be edited by its members.") :
-    !View.CanShare ? QStringLiteral("The team's owners and admins decide whether members edit the note.") :
-    QStringLiteral("Members edit this note too, not only owners and admins. Every change shows who made it."));
-  // agents reach SFTP and SCP sites only (AgentAccess::UsableByAgents)
-  bool AgentSite = (Data.IsSsh() && !Data.IsWorkspace) || Data.NoteOnly;
-  bool On = AgentAccess::UsableByAgents(Data);
-  NoteAgentReadCheck->setVisible(Stored);
-  NoteAgentWriteCheck->setVisible(Stored);
+  for (QWidget * W : std::initializer_list<QWidget *>{NoteAgentsLabel, NoteAgentReadCheck, NoteAgentWriteCheck})
   {
-    QSignalBlocker BlockRead(NoteAgentReadCheck);
-    QSignalBlocker BlockWrite(NoteAgentWriteCheck);
-    NoteAgentReadCheck->setChecked(On && (Data.AgentPermissions & (AgentAccess::apNoteRead | AgentAccess::apNoteWrite)));
-    NoteAgentWriteCheck->setChecked(On && (Data.AgentPermissions & AgentAccess::apNoteWrite));
+    W->setVisible(Stored || SiteEditing);
   }
-  NoteAgentReadCheck->setEnabled(AgentSite && !FNoteEditing);
-  NoteAgentWriteCheck->setEnabled(AgentSite && FNoteMayEdit && !FNoteEditing);
-  QString NotForAgents = QStringLiteral("Agents can reach SFTP and SCP sites only.");
-  NoteAgentReadCheck->setToolTip(AgentSite ? QStringLiteral("Let AI agents read this note through NixSCP "
-    "(nixscp --note, the MCP tool read_note). It tells them what to know about the server; they never see its password.") : NotForAgents);
-  NoteAgentWriteCheck->setToolTip(!AgentSite ? NotForAgents : !FNoteMayEdit ?
-    QStringLiteral("Only those who may edit this note give their agents that right.") :
-    QStringLiteral("Let AI agents replace this note (nixscp --note-set, the MCP tool write_note), "
-      "for example to record what they found or changed on the server."));
+  // a gap between the pairs (a layout spacer would stay when the team's pair is hidden)
+  NoteAgentsLabel->setContentsMargins(NoteTeamLabel->isVisibleTo(this) ? 16 : 0, 0, 0, 0);
+  // staged for one site (or New Site) at a time
+  QString ChecksKey = IsNewSiteNode(Selected()) ? QStringLiteral("\x01New Site") : SessionNodePath(Selected());
+  if (!NoteChecksEditable() || (ChecksKey != FNoteChecksKey))
+  {
+    FNoteChecksStaged = false;
+  }
+  FNoteChecksKey = ChecksKey;
+  UpdateNoteChecks();
   // who wrote it last, for team notes
   FNoteStatus.clear();
   if (SiteEditing)
@@ -1455,12 +1505,27 @@ bool LoginDialog::SaveNote()
     QMessageBox::warning(this, QStringLiteral("Note"), Why);
     return false;
   }
+  // the text, Share with Team and Allow Team Edits, then the agent checkboxes
+  bool TextChanged = (Text != TeamSync::Instance().NoteOf(*Site).Text);
   NoteSaveButton->setEnabled(false);
-  bool Ok = StoreNote(Site->Name, Text);
+  bool Ok = SaveNoteChanges(Site->Name, Text, TextChanged, FStagedShare, FStagedTeamEdit);
   NoteSaveButton->setEnabled(true);
   if (!Ok)
   {
     return false;
+  }
+  int Access = Site->AgentAccess;
+  int Permissions = Site->AgentPermissions;
+  ApplyNoteAgentChecks(*Site);
+  if ((Site->AgentAccess != Access) || (Site->AgentPermissions != Permissions))
+  {
+    // set by the user here, nothing else changed (as in the Agent Access dialog):
+    // no need to ask about the settings again
+    if (AgentAccess::UsableByAgents(*Site))
+    {
+      AgentAccess::ConfirmSettings(*Site);
+    }
+    Configuration::Instance().Save();
   }
   FNoteEditing = false;
   for (QTreeWidgetItem * Node : AllNodes())
@@ -1475,45 +1540,229 @@ bool LoginDialog::SaveNote()
   return true;
 }
 
-void LoginDialog::NoteShareChecked(bool Checked)
+void LoginDialog::UpdateNoteChecks()
 {
-  std::shared_ptr<SessionData> Site = SelectedSession();
-  if (Site == nullptr)
+  bool Editable = NoteChecksEditable();
+  bool On = AgentAccess::UsableByAgents(FNoteData);
+  bool Read = On && (FNoteData.AgentPermissions & (AgentAccess::apNoteRead | AgentAccess::apNoteWrite));
+  bool Write = On && (FNoteData.AgentPermissions & AgentAccess::apNoteWrite);
+  if (Editable && !FNoteChecksStaged)
   {
-    return;
+    // the edit starts from what is saved
+    FNoteChecksStaged = true;
+    FStagedShare = FNoteShared;
+    FStagedTeamEdit = FNoteTeamEdit;
+    FStagedAgentRead = Read;
+    FStagedAgentWrite = Write;
   }
-  if (!Checked && (QMessageBox::question(this, QStringLiteral("Note"),
-    QStringLiteral("Stop sharing the note of \"%1\" with the team?\n\nThe others lose it at their next sync. You keep it as your "
-      "private note on this computer.").arg(Site->Name), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes))
+  bool Share = Editable ? FStagedShare : FNoteShared;
   {
-    UpdateNotePanel(*Site);
-    return;
+    QSignalBlocker BlockShare(NoteShareCheck);
+    QSignalBlocker BlockTeamEdit(NoteTeamEditCheck);
+    QSignalBlocker BlockRead(NoteAgentReadCheck);
+    QSignalBlocker BlockWrite(NoteAgentWriteCheck);
+    NoteShareCheck->setChecked(Share);
+    NoteTeamEditCheck->setChecked(Editable ? FStagedTeamEdit : FNoteTeamEdit);
+    NoteAgentReadCheck->setChecked(Editable ? FStagedAgentRead : Read);
+    NoteAgentWriteCheck->setChecked(Editable ? FStagedAgentWrite : Write);
   }
-  TeamSync::Instance().SetNoteShared(Site->Name, Checked, [this, Site](bool Ok, const QString & Error)
+  // agents reach SFTP and SCP sites only (AgentAccess::UsableByAgents); while
+  // a site is edited, by the protocol chosen now
+  SessionData Preview = FNoteData;
+  if (IsEditable())
   {
-    if (!Ok)
-    {
-      QMessageBox::warning(this, QStringLiteral("Note"), Error);
-    }
-    UpdateNotePanel(*Site);
-  });
+    Preview.FSProtocol = GetFSProtocol(true);
+  }
+  bool AgentSite = (Preview.IsSsh() && !Preview.IsWorkspace) || Preview.NoteOnly;
+  NoteShareCheck->setEnabled(Editable && FNoteInTeam && FNoteCanShare);
+  NoteTeamEditCheck->setEnabled(Editable && FNoteInTeam && FNoteCanShare && Share);
+  NoteAgentReadCheck->setEnabled(Editable && AgentSite);
+  NoteAgentWriteCheck->setEnabled(Editable && AgentSite && FNoteAgentWriteAllowed);
+  QString ClickEdit = Editable ? QString() : QStringLiteral("\n\nClick Edit to change it.");
+  NoteShareCheck->setToolTip((!FNoteInTeam ? QStringLiteral("Share the site with a team first (Share with Team...): then its note can be the team's.") :
+    !FNoteCanShare ? QStringLiteral("The team's owners and admins decide whether the note is shared.") :
+    QStringLiteral("On: everyone in the team sees this note. Off: the note is yours only, and the others lose it at their next sync.")) +
+    ((FNoteInTeam && FNoteCanShare) ? ClickEdit : QString()));
+  NoteTeamEditCheck->setToolTip((!FNoteInTeam ? QStringLiteral("Only notes shared with a team can be edited by its members.") :
+    !FNoteCanShare ? QStringLiteral("The team's owners and admins decide whether members edit the note.") :
+    QStringLiteral("Members edit this note too, not only owners and admins. Every change shows who made it.")) +
+    ((FNoteInTeam && FNoteCanShare) ? ClickEdit : QString()));
+  QString NotForAgents = QStringLiteral("Agents can reach SFTP and SCP sites only.");
+  NoteAgentReadCheck->setToolTip(AgentSite ? QStringLiteral("Let AI agents read this note through NixSCP "
+    "(nixscp --note, the MCP tool read_note). It tells them what to know about the server; they never see its password.") + ClickEdit :
+    NotForAgents);
+  NoteAgentWriteCheck->setToolTip(!AgentSite ? NotForAgents : !FNoteAgentWriteAllowed ?
+    QStringLiteral("Only those who may edit this note give their agents that right.") :
+    QStringLiteral("Let AI agents replace this note (nixscp --note-set, the MCP tool write_note), "
+      "for example to record what they found or changed on the server.") + ClickEdit);
+  // the agent name and rights, as they will be saved
+  if (Editable)
+  {
+    ApplyNoteAgentChecks(Preview);
+  }
+  UpdateAgentInfo(Preview);
 }
 
-void LoginDialog::NoteTeamEditChecked(bool Checked)
+void LoginDialog::NoteCheckClicked(QCheckBox * Check, bool Checked)
 {
-  std::shared_ptr<SessionData> Site = SelectedSession();
-  if (Site == nullptr)
+  if (!NoteChecksEditable() || !FNoteChecksStaged)
+  {
+    UpdateNoteChecks();
+    return;
+  }
+  if (Check == NoteShareCheck)
+  {
+    FStagedShare = Checked;
+    // members edit a shared note only
+    FStagedTeamEdit = FStagedTeamEdit && Checked;
+  }
+  else if (Check == NoteTeamEditCheck)
+  {
+    FStagedTeamEdit = Checked;
+  }
+  else if (Check == NoteAgentReadCheck)
+  {
+    FStagedAgentRead = Checked;
+    FStagedAgentWrite = FStagedAgentWrite && Checked;
+  }
+  else if (Check == NoteAgentWriteCheck)
+  {
+    // an agent that may replace the note may read it
+    FStagedAgentWrite = Checked;
+    FStagedAgentRead = FStagedAgentRead || Checked;
+  }
+  UpdateNoteChecks();
+}
+
+// The note's agent checkboxes are Agent Access permissions of the site (kept on
+// this computer, also for team sites). Ticking one on a site agents cannot use
+// yet turns Agent Access on with approval of each request, for the note only.
+void LoginDialog::ApplyNoteAgentChecks(SessionData & Data) const
+{
+  if (!FNoteChecksStaged)
   {
     return;
   }
-  TeamSync::Instance().SetNoteTeamEdit(Site->Name, Checked, [this, Site](bool Ok, const QString & Error)
+  bool On = AgentAccess::UsableByAgents(Data);
+  bool Read = On && (Data.AgentPermissions & (AgentAccess::apNoteRead | AgentAccess::apNoteWrite));
+  bool Write = On && (Data.AgentPermissions & AgentAccess::apNoteWrite);
+  if ((Read == FStagedAgentRead) && (Write == FStagedAgentWrite))
   {
+    return;
+  }
+  int Bits = Data.AgentPermissions & ~(AgentAccess::apNoteRead | AgentAccess::apNoteWrite);
+  if (FStagedAgentRead)
+  {
+    if ((Data.AgentAccess != AgentAccess::amAllow) && (Data.AgentAccess != AgentAccess::amAsk))
+    {
+      Data.AgentAccess = AgentAccess::amAsk;
+      // permissions left from earlier must not come back with it
+      Bits = 0;
+    }
+    Bits |= FStagedAgentWrite ? (AgentAccess::apNoteRead | AgentAccess::apNoteWrite) : AgentAccess::apNoteRead;
+  }
+  else if ((Bits & AgentAccess::apAll) == 0)
+  {
+    // nothing left for agents: the site is off for them again
+    Data.AgentAccess = AgentAccess::amOff;
+  }
+  Data.AgentPermissions = Bits;
+}
+
+bool LoginDialog::SaveNoteChanges(const QString & SiteName, const QString & Text, bool TextChanged, bool Share, bool TeamEdit)
+{
+  std::shared_ptr<SessionData> Site = FSessions.FindByName(SiteName);
+  if (Site == nullptr)
+  {
+    QMessageBox::warning(this, QStringLiteral("Note"), QStringLiteral("The site is no longer there, so the note cannot be saved."));
+    return false;
+  }
+  // (both answer at once: the team's sites are pushed by the next sync)
+  auto Apply = [this](const std::function<void(const TeamSync::Done &)> & Call)
+  {
+    bool Ok = true;
+    QString Error;
+    Call([&Ok, &Error](bool Done, const QString & Message) { Ok = Done; Error = Message; });
     if (!Ok)
     {
       QMessageBox::warning(this, QStringLiteral("Note"), Error);
     }
-    UpdateNotePanel(*Site);
-  });
+    return Ok;
+  };
+  TeamSync::NoteView View = TeamSync::Instance().NoteOf(*Site);
+  bool ShareChange = View.InTeam && View.CanShare && (Share != View.Shared);
+  // shared, the note goes to the team with its text: the text first
+  if (ShareChange && Share && TextChanged)
+  {
+    if (!StoreNote(SiteName, Text))
+    {
+      return false;
+    }
+    TextChanged = false;
+  }
+  if (ShareChange &&
+      !Apply([&](const TeamSync::Done & Done) { TeamSync::Instance().SetNoteShared(SiteName, Share, Done); }))
+  {
+    return false;
+  }
+  View = TeamSync::Instance().NoteOf(*Site);
+  if (View.InTeam && View.CanShare && View.Shared && (TeamEdit != View.TeamEdit) &&
+      !Apply([&](const TeamSync::Done & Done) { TeamSync::Instance().SetNoteTeamEdit(SiteName, TeamEdit, Done); }))
+  {
+    return false;
+  }
+  return !TextChanged || StoreNote(SiteName, Text);
+}
+
+void LoginDialog::UpdateAgentInfo(const SessionData & Data)
+{
+  // agents reach SFTP and SCP sites only; a note item shows it in its note box
+  bool AgentSite = Data.IsSsh() && !Data.IsWorkspace && !Data.NoteOnly;
+  bool NoteItem = Data.NoteOnly && !IsNewNoteNode(Selected());
+  AgentInfoLabel->setVisible(AgentSite);
+  NoteAgentInfoLabel->setVisible(NoteItem);
+  AgentClashLabel->setVisible(false);
+  if (!AgentSite && !NoteItem)
+  {
+    return;
+  }
+  ElidedLabel * Label = NoteItem ? NoteAgentInfoLabel : AgentInfoLabel;
+  if (!AgentAccess::UsableByAgents(Data))
+  {
+    Label->SetFullText(QStringLiteral("Agents: off"));
+    Label->setToolTip(QStringLiteral("AI agents and other programs cannot use this %1. Agent Access... turns it on.")
+      .arg(NoteItem ? QStringLiteral("note") : QStringLiteral("site")));
+    return;
+  }
+  QString Name = AgentAccess::AgentSiteName(Data);
+  QString Shown = Name;
+  if (!Name.isEmpty())
+  {
+    for (const auto & Other : FSessions.Sessions())
+    {
+      if ((Other->Name != Data.Name) && AgentAccess::UsableByAgents(*Other) && (AgentAccess::AgentSiteName(*Other) == Name))
+      {
+        // agents reach each of them by its site name then (AgentAccess::AgentAddress)
+        Shown = Data.Name;
+        AgentClashLabel->SetFullText(QStringLiteral("\"%1\" is also used by %2, so agents use the full site names.").arg(Name, Other->Name));
+        AgentClashLabel->setVisible(AgentSite);
+        break;
+      }
+    }
+  }
+  // in words (the CLI's short names are for nixscp --list)
+  QStringList Rights;
+  int Permissions = Data.AgentPermissions;
+  if (Permissions & AgentAccess::apCommands) Rights.append(QStringLiteral("commands"));
+  if (Permissions & AgentAccess::apTransfer) Rights.append((Permissions & AgentAccess::apDownloadOnly) ? QStringLiteral("downloads") : QStringLiteral("files"));
+  if (Permissions & AgentAccess::apTunnels) Rights.append(QStringLiteral("tunnels"));
+  if (Permissions & AgentAccess::apNoteWrite) Rights.append(QStringLiteral("note (edit)"));
+  else if (Permissions & AgentAccess::apNoteRead) Rights.append(QStringLiteral("note"));
+  Label->SetFullText(QStringLiteral("Agents: %1 \u00b7 %2 \u00b7 %3").arg(Shown.isEmpty() ? QStringLiteral("(the site's name)") : Shown,
+    Rights.isEmpty() ? QStringLiteral("nothing allowed") : Rights.join(QStringLiteral(", ")),
+    (Data.AgentAccess == AgentAccess::amAsk) ? QStringLiteral("asks each time") : QStringLiteral("without asking")));
+  Label->setToolTip(Label->FullText() + QStringLiteral("\n\nThe name agents use for this %1 in nixscp --list, --connect, --get, --put and "
+    "--tunnel. Agent Access... changes it.").arg(NoteItem ? QStringLiteral("note") : QStringLiteral("site")));
 }
 
 void LoginDialog::CancelNoteEdit()
@@ -1534,7 +1783,16 @@ bool LoginDialog::EnsureNoteSaved()
     return true;
   }
   std::shared_ptr<SessionData> Site = FSessions.FindByName(FNoteSite);
-  if ((Site == nullptr) || (NoteMemo->toPlainText() == TeamSync::Instance().NoteOf(*Site).Text))
+  SessionData Checked;
+  if (Site != nullptr)
+  {
+    Checked = *Site;
+    ApplyNoteAgentChecks(Checked);
+  }
+  bool ChecksChanged = (Site != nullptr) && FNoteChecksStaged &&
+    ((FStagedShare != FNoteShared) || (FStagedTeamEdit != FNoteTeamEdit) ||
+     (Checked.AgentAccess != Site->AgentAccess) || (Checked.AgentPermissions != Site->AgentPermissions));
+  if ((Site == nullptr) || ((NoteMemo->toPlainText() == TeamSync::Instance().NoteOf(*Site).Text) && !ChecksChanged))
   {
     CancelNoteEdit();
     return true;
@@ -1552,53 +1810,6 @@ bool LoginDialog::EnsureNoteSaved()
     return true;
   }
   return false;
-}
-
-// The note's agent checkboxes: Agent Access permissions of the site (kept on
-// this computer, also for team sites)
-void LoginDialog::NoteAgentChecked(bool Write, bool Checked)
-{
-  std::shared_ptr<SessionData> Site = SelectedSession();
-  if ((Site == nullptr) || IsEditable())
-  {
-    return;
-  }
-  int Bits = Site->AgentPermissions;
-  if (Checked)
-  {
-    if (!AgentAccess::UsableByAgents(*Site))
-    {
-      if (QMessageBox::question(this, QStringLiteral("Agent Access"),
-        QStringLiteral("Agents can reach only sites with Agent Access turned on. Turn it on for \"%1\", with NixSCP asking you "
-          "to approve each request?\n\nAgents get the note only: no commands, files or tunnels on the server.").arg(Site->Name),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
-      {
-        UpdateNotePanel(*Site);
-        return;
-      }
-      Site->AgentAccess = AgentAccess::amAsk;
-      // permissions left from earlier must not come back with it
-      Bits = 0;
-    }
-    Bits |= Write ? (AgentAccess::apNoteRead | AgentAccess::apNoteWrite) : AgentAccess::apNoteRead;
-  }
-  else
-  {
-    Bits &= Write ? ~AgentAccess::apNoteWrite : ~(AgentAccess::apNoteRead | AgentAccess::apNoteWrite);
-    if ((Bits & (AgentAccess::apAll | AgentAccess::apNoteRead | AgentAccess::apNoteWrite)) == 0)
-    {
-      // nothing left for agents: the site is off for them again
-      Site->AgentAccess = AgentAccess::amOff;
-    }
-  }
-  Site->AgentPermissions = Bits;
-  // set by the user here (as in the Agent Access dialog): no need to ask again
-  if (AgentAccess::UsableByAgents(*Site))
-  {
-    AgentAccess::ConfirmSettings(*Site);
-  }
-  Configuration::Instance().Save();
-  UpdateNotePanel(*Site);
 }
 
 void LoginDialog::UpdateNodeImage(QTreeWidgetItem * Node)
@@ -2256,10 +2467,10 @@ int LoginDialog::DefaultPort() const
   return SessionData::DefaultPort(GetFSProtocol(false), GetFtps());
 }
 
-void LoginDialog::SaveSession(SessionData & Data)
+void LoginDialog::SaveSession(SessionData & Data, bool FromControls)
 {
   std::shared_ptr<SessionData> Site = SelectedSession();
-  if (!IsEditable() && (Site != nullptr))
+  if (!FromControls && !IsEditable() && (Site != nullptr))
   {
     // a saved site that is not being edited (the password box holds a placeholder)
     Data = *Site;
@@ -2272,7 +2483,7 @@ void LoginDialog::SaveSession(SessionData & Data)
   }
   // the note typed in the note panel, when it is the site's own Note field
   // (a team site's note is saved through TeamSync after the site: SaveAsSession)
-  if (IsEditable() && FSiteNoteLoaded && !FSiteNoteSeparate && !NoteMemo->isReadOnly())
+  if ((IsEditable() || FromControls) && FSiteNoteLoaded && !FSiteNoteSeparate && !NoteMemo->isReadOnly())
   {
     Data.Note = NoteMemo->toPlainText();
   }
@@ -2292,6 +2503,8 @@ void LoginDialog::SaveSession(SessionData & Data)
   }
   Data.HostName = Host;
   Data.Ftps = GetFtps();
+  // the note's agent checkboxes (after the protocol: agents reach SSH sites only)
+  ApplyNoteAgentChecks(Data);
   // (the edited site may have been removed meanwhile: it is saved under its name again)
   Data.Name = FEditing ? FEditingName : (FNewSiteKeepName ? Data.Name : Data.DefaultSessionName());
 }
@@ -2323,8 +2536,14 @@ void LoginDialog::UpdateActions()
     style()->standardIcon(QStyle::SP_DialogOkButton));
   SaveSessionAction->setEnabled(Editable);
   SessionAdvancedAction->setEnabled(Editable);
-  AgentAccessAction->setEnabled(Editable);
-  AgentAccessButton->setEnabled(Editable);
+  // agents reach SFTP and SCP sites only (AgentAccess::UsableByAgents)
+  TFSProtocol Protocol = GetFSProtocol(false);
+  bool AgentProtocol = (Protocol == fsSCPonly) || (Protocol == fsSFTP) || (Protocol == fsSFTPonly);
+  AgentAccessAction->setEnabled(Editable && AgentProtocol);
+  AgentAccessButton->setEnabled(Editable && AgentProtocol);
+  AgentAccessButton->setToolTip(AgentProtocol ?
+    QStringLiteral("Let AI agents and other programs use this site without getting its password") :
+    QStringLiteral("Agents can reach SFTP and SCP sites only."));
   {
     // NixSCP Teams
     bool Teams = TeamSync::Instance().Available();
@@ -2436,6 +2655,12 @@ void LoginDialog::UpdateControls()
   EditButton->setEnabled(!FNoteEditing);
   EditCancelButton->setVisible(EditCancelAction->isEnabled());
   SaveAsSessionMenuItem->setVisible(FEditing);
+  // the note's checkboxes and the agent name follow the protocol being chosen
+  // (staged by UpdateNotePanel only, for the site it shows)
+  if (SitePanel->isVisibleTo(this) && NoteShareCheck->isVisibleTo(this) && (FNoteChecksStaged || !NoteChecksEditable()))
+  {
+    UpdateNoteChecks();
+  }
   FNoUpdate--;
 }
 
@@ -2718,10 +2943,11 @@ bool LoginDialog::ParseUrl(const QString & Url)
     int ParsedInfo = 0;
     SessionData Parsed = Data;
     Parsed.ParseUrl(Url, ParsedInfo);
-    // UNSAFE_SESSION
+    // UNSAFE_SESSION: a warning, not a question (as WinSCP since 6.7.2)
     if (((ParsedInfo & SessionData::ParsedUnsafeSettings) != 0) &&
-        (Confirm(this, QStringLiteral("<b>Use potentially unsafe session settings?</b><br>The provided session URL contains potentially "
-          "unsafe settings. Proceed only if you trust its source.")) != QMessageBox::Ok))
+        (QMessageBox::warning(this, QStringLiteral("Warning"),
+          QStringLiteral("<b>Use potentially unsafe session settings?</b><br>The provided session URL contains potentially "
+            "unsafe settings. Proceed only if you trust its source."), QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok))
     {
       return false;
     }
@@ -2948,11 +3174,22 @@ void LoginDialog::SaveAsSession(bool ForceDialog)
     NoteMemo->setFocus();
     return;
   }
+  // Share with Team and Allow Team Edits of a team site: applied after it is saved
+  bool TeamChecks = FSiteNoteSeparate && FNoteChecksStaged;
+  bool Share = FStagedShare;
+  bool TeamEdit = FStagedTeamEdit;
   // Parse hostname before saving
   ParseHostName();
   SessionData Data;
   SaveSession(Data);
   std::shared_ptr<SessionData> EditingSessionData = FEditing ? SelectedSession() : nullptr;
+  // as saved before this edit: an agent checkbox alone keeps the settings
+  // confirmed (AgentAccess::SettingsConfirmed)
+  std::optional<SessionData> Before;
+  if (EditingSessionData != nullptr)
+  {
+    Before = *EditingSessionData;
+  }
   // empty folders (not persistent, known to the dialog only)
   QStringList NewFolders;
   for (QTreeWidgetItem * Node : AllNodes())
@@ -2972,9 +3209,23 @@ void LoginDialog::SaveAsSession(bool ForceDialog)
     QString Name = NewSession->Name;
     ReloadSessions(Name);
     SessionTree->setFocus();
+    if (Before.has_value() && (Before->Name == Name) && AgentAccess::UsableByAgents(*NewSession) &&
+        ((NewSession->AgentAccess != Before->AgentAccess) || (NewSession->AgentPermissions != Before->AgentPermissions)) &&
+        (!AgentAccess::UsableByAgents(*Before) || AgentAccess::SettingsConfirmed(*Before)))
+    {
+      SessionData Expected = *Before;
+      Expected.AgentAccess = NewSession->AgentAccess;
+      Expected.AgentPermissions = NewSession->AgentPermissions;
+      if (AgentAccess::SettingsText(Expected) == AgentAccess::SettingsText(*NewSession))
+      {
+        // set by the user here, as in the Agent Access dialog: nothing to ask about
+        AgentAccess::ConfirmSettings(*NewSession);
+      }
+    }
     // a team site's note: through TeamSync (private, signed sites or the team's
-    // channel). If that fails, the text stays in the note's editor to try again.
-    if (TeamNote && !StoreNote(Name, NoteText))
+    // channel), with its Share with Team and Allow Team Edits. If that fails, the
+    // text stays in the note's editor to try again.
+    if ((TeamNote || TeamChecks) && !SaveNoteChanges(Name, NoteText, TeamNote, Share, TeamEdit))
     {
       StartNoteEdit();
       if (FNoteEditing)
@@ -3128,6 +3379,10 @@ void LoginDialog::AgentAccessActionExecute()
   AgentAccessDialog Dialog(FEditingData, this);
   if (Dialog.exec() == QDialog::Accepted)
   {
+    // the dialog started from the ticked note checkboxes: they now show what it set
+    bool On = AgentAccess::UsableByAgents(FEditingData);
+    FStagedAgentRead = On && (FEditingData.AgentPermissions & (AgentAccess::apNoteRead | AgentAccess::apNoteWrite));
+    FStagedAgentWrite = On && (FEditingData.AgentPermissions & AgentAccess::apNoteWrite);
     LoadSession(FEditingData);
   }
 }
@@ -3408,8 +3663,8 @@ void LoginDialog::LoadNewNote()
   NoteMemo->setReadOnly(false);
   NoteMemo->setPlaceholderText(QStringLiteral("Write a note that is not about one server: Wi-Fi and VPN details, "
     "who to call, a checklist. Save asks for its name; then it is in the site list, syncs, and can be shared with a team."));
-  for (QWidget * W : std::initializer_list<QWidget *>{NoteShareCheck, NoteTeamEditCheck, NoteAgentReadCheck, NoteAgentWriteCheck,
-    NoteEditButton, NoteCancelButton})
+  for (QWidget * W : std::initializer_list<QWidget *>{NoteTeamLabel, NoteShareCheck, NoteTeamEditCheck, NoteAgentsLabel,
+    NoteAgentReadCheck, NoteAgentWriteCheck, NoteAgentInfoLabel, NoteEditButton, NoteCancelButton})
   {
     W->setVisible(false);
   }

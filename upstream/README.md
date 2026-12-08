@@ -8,9 +8,11 @@ upstream change is reviewed by hand. Detection is automatic, porting is not.
 
 [`winscp.json`](winscp.json) records the last WinSCP commit that is reviewed:
 
-- `baseline`: NixSCP was ported from WinSCP `master` at
-  `246bbd42342c` (2026-10-24), which is WinSCP 6.7 plus 7 commits.
-- `baseline_release`: the newest WinSCP release included (6.7).
+- `baseline`: the last reviewed WinSCP `master` commit. NixSCP was ported
+  from `246bbd42342c` (2026-10-24, WinSCP 6.7 plus 7 commits); the changes up
+  to `b1f79369af92` (2026-12-07) were reviewed for 1.3.4 and the applicable
+  ones ported.
+- `baseline_release`: the newest WinSCP release reviewed (6.7.1).
 
 ## What happens automatically
 

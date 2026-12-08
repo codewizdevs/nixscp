@@ -130,11 +130,12 @@ team's or your own:
 
 - **Private** (the default): nobody else sees it. It stays on this computer, and team updates leave it alone. A
   member's note on a team site is always private until the team shares one.
-- **Share with Team** (owners and admins): the note becomes the team's. Everyone in the team reads it, and it travels
+- **Shared** (owners and admins; the **Team** checkboxes above the note, changed with the site's **Edit** and kept by
+  **Save**): the note becomes the team's. Everyone in the team reads it, and it travels
   with the team's signed sites. Only owners and admins edit it. The status line shows who edited it last and when.
   Unticking it takes the note back: it becomes your private note again, and the others no longer see it after
   their next sync.
-- **Allow Team Edits** (owners and admins, on a shared note): members edit it too. Each save is encrypted with the
+- **Members edit** (owners and admins, on a shared note): members edit it too. Each save is encrypted with the
   team key and signed by its author, so the server cannot change a note or claim someone else wrote it. If two people
   save at once, the second is told and keeps their text to try again. Unticking it puts the latest note back into
   the team's signed sites, with who wrote it.
@@ -170,7 +171,7 @@ A note is at most 64 KB of text. Agents read or change a note only with the site
 - The team's sites and its name are uploaded as one snapshot encrypted with **AES-256-GCM** under the team key and
   **signed** by the owner or admin who made it. NixSCP accepts it only from someone the member list shows as owner or
   admin at that point.
-- A note with **Allow Team Edits** is kept apart from the snapshot, so members can write it: each version is encrypted
+- A note with **Members edit** is kept apart from the snapshot, so members can write it: each version is encrypted
   under the team key and signed by its author. NixSCP accepts it only from a current member, for that team and that
   note, under the current team key, and never older than a version it has already seen.
 

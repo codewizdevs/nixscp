@@ -78,8 +78,8 @@ The Help button in the dialog opens the Agent Access FAQ. **Commands > Agent Acc
 | Download files | Downloading single files | `--get`, MCP `download_file` |
 | Upload files (needs Download files) | Uploading single files | `--put`, MCP `upload_file` |
 | Open tunnels | Local port forwarding through the site | `--tunnel` |
-| Allow Agent Access (in the site's note) | Reading the site's note | `--note`, MCP `read_note` |
-| Allow Agent Edit (in the site's note, needs Allow Agent Access) | Replacing the site's note | `--note-set`, MCP `write_note` |
+| Read note (Agents, above the site's note) | Reading the site's note | `--note`, MCP `read_note` |
+| Write note (Agents, above the site's note; needs Read note) | Replacing the site's note | `--note-set`, MCP `write_note` |
 | Record sessions | Not a permission: keeps a transcript of each request ([Session recordings](#session-recordings)) | |
 
 The first four permissions and recording are on by default when you switch a site on. The note permissions are off
@@ -100,7 +100,7 @@ tooltip shows the start of the note. A note holds up to 64 KB of text. It travel
 exports, and in WinSCP's own **Note** field (**Advanced › Note**), so WinSCP shows it too.
 
 On a team site, the note is private to you until an owner or admin shares it with the team; then everyone in the
-team sees it, and owners and admins (or everyone, with **Allow Team Edits**) edit it. See [Teams](teams.md#notes).
+team sees it, and owners and admins (or everyone, with **Members edit**) edit it. See [Teams](teams.md#notes).
 
 A note does not need a server. **New Note**, right below **New Site** at the top of the site list, opens an empty note:
 type it, then **Save** asks for its name (the first line is offered; use / for a folder). **New Note...** in the
@@ -110,11 +110,12 @@ items live in folders, sync, and can be shared with a team like sites; they cann
 and scripts refuse them. Agents see them in `nixscp --list` as `(note)` and can only read or edit their note. WinSCP,
 which knows nothing of them, shows a note item as a site without a host name.
 
-The two checkboxes above the note decide what agents may do with it:
+The **Agents** checkboxes above the note decide what agents may do with it. Like the note itself, they are changed with
+the site's **Edit** (a note item's **Edit**) and kept by **Save**, or dropped by **Cancel**:
 
-- **Allow Agent Access**: agents may read the note (`nixscp --note <site>`, the MCP tool `read_note`). Give agents the
+- **Read note**: agents may read the note (`nixscp --note <site>`, the MCP tool `read_note`). Give agents the
   facts they need before they work on the server, so they do not have to guess.
-- **Allow Agent Edit**: agents may replace the note (`nixscp --note-set <site>`, the MCP tool `write_note`), for
+- **Write note**: agents may replace the note (`nixscp --note-set <site>`, the MCP tool `write_note`), for
   example to record what they found or changed. On a team site only someone who may edit the note can tick it,
   because an agent cannot do more than its user.
 
@@ -164,6 +165,9 @@ after this update each site asks once. The seal cannot detect an old settings fi
 those are settings you accepted at some time.
 
 ## Name for agents
+
+The Login dialog shows a site's agent settings in one line under its buttons: `Agents: web1 · commands, files · asks each time`,
+or `Agents: off`. While you edit the site, the line shows what **Save** will set.
 
 By default agents see and address a site by its full name, including folders (`Clients/Acme/web1`). Set
 **Name for agents** to give it another name, e.g. `web1`. Agents then see only that name in `nixscp --list` and
@@ -326,8 +330,8 @@ written for both people and AI agents. On Windows the program is `nixscp.exe` in
 | `nixscp --get <site> <remote-file> [<local-file-or-folder>]` | Downloads one file. Without a local name, saves into the current folder. Relative remote paths and `~/...` are in the home folder. |
 | `nixscp --put <site> <local-file> [<remote-file-or-folder>]` | Uploads one file. Without a remote name, uploads into the home folder. |
 | `nixscp --tunnel <site> <local-port>:<host>:<port>` | Forwards `127.0.0.1:<local-port>` to `<host>:<port>` as seen from the server (like `ssh -L`) until the command ends (Ctrl+C). The local port must be 1024 or higher. Instead of the specification you can give the name of one of the site's saved [tunnels](tunnels.md). |
-| `nixscp --note <site>` | Prints the site's note. Needs **Allow Agent Access** in the site's note. |
-| `nixscp --note-set <site> [<file>]` | Replaces the site's note with the text of the file, or with standard input (at most 64 KB; an empty input clears the note). Needs **Allow Agent Edit**. |
+| `nixscp --note <site>` | Prints the site's note. Needs **Read note** above the site's note. |
+| `nixscp --note-set <site> [<file>]` | Replaces the site's note with the text of the file, or with standard input (at most 64 KB; an empty input clears the note). Needs **Write note**. |
 | `nixscp --mcp` | Runs the [MCP server](mcp.md) on standard input/output. |
 | `nixscp --help` | Shows the help text. (WinSCP-compatible switches: `nixscp /help`.) |
 

@@ -313,7 +313,6 @@ struct ProgressDialog::Private
   };
   std::deque<Sample> Samples;
 
-  FrameAnimation * Animation = nullptr;
   QLabel * AnimationImage = nullptr;
   QString AnimationName;
   QLabel * OperationLabel = nullptr;
@@ -400,11 +399,9 @@ ProgressDialog::ProgressDialog(FileOperationProgress & Progress, QWidget * Paren
   // F1 (Progress.dfm has no Help button)
   HelpSystem::InstallFormHelp(this, QStringLiteral("ui_progress"));
 
-  d->Animation = new FrameAnimation();
   d->AnimationImage = new QLabel();
   d->AnimationImage->setFixedSize(32, 32);
   d->AnimationImage->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
-  d->AnimationImage->hide();
 
   d->OperationLabel = new QLabel();
   QFont BoldFont = d->OperationLabel->font();
@@ -581,7 +578,6 @@ ProgressDialog::ProgressDialog(FileOperationProgress & Progress, QWidget * Paren
   Content->addWidget(d->Toolbar);
 
   auto * AnimationColumn = new QVBoxLayout();
-  AnimationColumn->addWidget(d->Animation);
   AnimationColumn->addWidget(d->AnimationImage);
   AnimationColumn->addStretch();
 
@@ -727,21 +723,10 @@ void ProgressDialog::UpdateControls()
   if (AnimationName != d->AnimationName)
   {
     d->AnimationName = AnimationName;
-    bool HasFrames = !Icons::AnimationFrames(AnimationName).isEmpty();
-    d->Animation->setVisible(HasFrames);
-    d->AnimationImage->setVisible(!HasFrames);
-    if (HasFrames)
-    {
-      d->Animation->Init(AnimationName);
-      d->Animation->Start();
-    }
-    else
-    {
-      d->AnimationImage->setPixmap(style()->standardIcon(
-        (Data.Op == FileOperationProgress::Delete) ? QStyle::SP_TrashIcon :
-        !Transfer ? QStyle::SP_FileDialogDetailedView :
-        (Data.Dir == FileOperationProgress::ToRemote) ? QStyle::SP_ArrowUp : QStyle::SP_ArrowDown).pixmap(32, 32));
-    }
+    d->AnimationImage->setPixmap(style()->standardIcon(
+      (Data.Op == FileOperationProgress::Delete) ? QStyle::SP_TrashIcon :
+      !Transfer ? QStyle::SP_FileDialogDetailedView :
+      (Data.Dir == FileOperationProgress::ToRemote) ? QStyle::SP_ArrowUp : QStyle::SP_ArrowDown).pixmap(32, 32));
     d->MoveToQueueItem->setIcon(Icons::Get(
       (Data.Dir == FileOperationProgress::ToRemote) ? QStringLiteral("upload-queue") : QStringLiteral("download-queue")));
   }
@@ -860,7 +845,6 @@ void ProgressDialog::Finish(bool Success)
   d->PendingCancelAfterFile = false;
   d->UpdateTimer.stop();
   d->ShowTimer.invalidate();
-  d->Animation->Stop();
   hide();
   if (d->HoldsInhibitor)
   {

@@ -148,18 +148,6 @@ The Windows version is cross-compiled on Linux with llvm-mingw, Qt for Windows (
 
 `packaging/android/setup-sdk.sh` installs the Android SDK, NDK and Qt for Android, `packaging/android/build-deps.sh` builds OpenSSL and libssh; the steps are in [packaging/android/README.md](packaging/android/README.md).
 
-### Building with WinSCP's original icons
-
-The repository includes WinSCP's original toolbar and dialog icon set (`resources/icons`, `resources/animations`, `resources/dialogs`). It is **off by default** — the default build uses your desktop icon theme. To build with the original WinSCP look:
-
-```bash
-cmake -S . -B build-winscp-icons -DCMAKE_BUILD_TYPE=Release -DNIXSCP_WINSCP_ICONS=ON
-cmake --build build-winscp-icons -j"$(nproc)"
-./build-winscp-icons/nixscp
-```
-
-The icon set is © its respective owners and is not covered by NixSCP's GPL license (see `resources/icons/README`). `tools/extract_glyphs.py` regenerates it from a WinSCP source checkout.
-
 ## Usage
 
 ```bash
@@ -217,7 +205,7 @@ Share site folders with colleagues, end-to-end encrypted: **Pro › Teams...**. 
 
 ## Status
 
-**Version 1.3.3** for Linux, Windows, macOS and (new) Android. NixSCP ports WinSCP's features, captions, defaults and shortcuts one-to-one where they make sense on Linux and macOS. Windows-only features without a sane equivalent there (registry storage, drive letters, Windows file attributes, shell extensions) are replaced by native equivalents or removed. The macOS app is not signed by Apple yet; signing is in progress. Bug reports and feature requests are welcome in [Issues](../../issues).
+**Version 1.3.4** for Linux, Windows, macOS and (new) Android. NixSCP ports WinSCP's features, captions, defaults and shortcuts one-to-one where they make sense on Linux and macOS. Windows-only features without a sane equivalent there (registry storage, drive letters, Windows file attributes, shell extensions) are replaced by native equivalents or removed. The macOS app is not signed by Apple yet; signing is in progress. Bug reports and feature requests are welcome in [Issues](../../issues).
 
 ## FAQ
 

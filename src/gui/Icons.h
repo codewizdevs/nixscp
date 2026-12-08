@@ -1,10 +1,8 @@
-// WinSCP icon set: port of source/forms/Glyphs.{cpp,dfm} (TGlyphsModule image
-// lists, scaled variants Glyphs120/144/192), the image indexes of the actions in
-// source/forms/NonVisual.dfm, LoadDialogImage and TFrameAnimation from
-// source/windows/GUITools.cpp (images in source/forms/Animations*.dfm) and the
-// application icon source/resource/Application.ico.
-// The PNGs are extracted by tools/extract_glyphs.py into resources/.
-// The images are not GPL, see resources/icons/README (License).
+// Icons: which icon each WinSCP action has (port of source/forms/Glyphs.cpp
+// and the image indexes of source/forms/NonVisual.dfm) and LoadDialogImage of
+// source/windows/GUITools.cpp, with the images taken from the desktop icon
+// theme by freedesktop name, or drawn by NixSCP (Glyphs.cpp). WinSCP's own
+// icon set is not GPL and is not part of NixSCP.
 #pragma once
 
 #include <QIcon>
@@ -13,16 +11,12 @@
 #include <QString>
 #include <QWidget>
 
-class QTimer;
 
 class Icons
 {
 public:
-  // Multi-size icon :/icons/<size>/<Name>.png: WinSCP glyphs in 16/20/24/32 px
-  // (Glyphs.dfm for 96/120/144/192 DPI), app and site icons up to 256 px.
-  // QIcon picks the size by the widget's icon size and device pixel ratio.
-  // Without the resource (default build, -DNIXSCP_WINSCP_ICONS=OFF) it falls
-  // back to the desktop icon theme: a chain of freedesktop names per icon
+  // The icon named as in WinSCP's glyph list, from the desktop icon theme: a
+  // chain of freedesktop names per icon
   // (Icon Naming Specification plus common Breeze/Adwaita/Yaru names, each
   // also tried as <name>-symbolic, drawn in the palette's text color as GTK
   // does), then a QStyle standard icon. Every name below has a fallback
@@ -35,7 +29,7 @@ public:
   // A name without any icon returns a null icon (and warns once). Results are
   // cached; call from the GUI thread only (needs a QGuiApplication).
   //
-  // Names (#WinSCP image index, WinSCP image name):
+  // Names (#WinSCP image index, WinSCP image name), for reference:
   // BEGIN GENERATED ICON NAMES
   //   about                        #65  "About"
   //   back                         #6   "Back"
@@ -167,6 +161,9 @@ public:
   //   workspace                         Workspace (Workspace.ico), 16/32/48/60 px
   // END GENERATED ICON NAMES
   static QIcon Get(const QString & Name);
+  // Drawn by NixSCP itself (Glyphs.cpp), where desktop themes have no distinct
+  // icon: "console", "putty", "synchronize", "keep-up-to-date"
+  static bool IsOwnGlyph(const QString & Name);
 
   // Icon name of a WinSCP action (TNonVisualDataModule action name from
   // NonVisual.dfm, e.g. "RemoteCopyAction" -> "download"). Trailing version
@@ -196,46 +193,7 @@ public:
   // LoadDialogImage: dialog images by their WinSCP name ("Error", "Warning",
   // "Information", "Help Blue", "Open folder", "Synchronize directories",
   // "Keep remote directory up to date", "Open console window",
-  // "Duplicate L to R", "Commander", "Explorer", ...), 32/40/48/64 px.
-  // Without the resource: a theme or QStyle icon, null for "Commander" and
+  // "Duplicate L to R", ...): a theme or QStyle icon, null for "Commander" and
   // "Explorer" (interface previews).
   static QIcon DialogImage(const QString & Name);
-
-  struct AnimationFrame
-  {
-    QPixmap Pixmap;
-    int Index;        // <= 0: intro frames, > 0: looped frames
-    int Duration;     // milliseconds
-  };
-  // Frames of a TFrameAnimation ("CopyRemote", "CopyLocal", "MoveRemote",
-  // "MoveLocal", "Delete", "Recycle", "CalculateSize", "SetProperties",
-  // "SynchronizeDirectories", "Find", "DuplicateLtoR", "MoveLtoR",
-  // "ConnectingSecure", "ConnectingInsecure"); Size is 32, 40, 48 or 64.
-  static QList<AnimationFrame> AnimationFrames(const QString & Name, int Size = 32);
-};
-
-// TFrameAnimation: 32x32 (logical) widget playing one of the WinSCP animations.
-// Picks the 40/48/64 px frames on high-DPI screens.
-class FrameAnimation : public QWidget
-{
-public:
-  explicit FrameAnimation(QWidget * Parent = nullptr);
-
-  void Init(const QString & Name);
-  void Start();
-  void Stop();
-
-  QSize sizeHint() const override;
-
-protected:
-  void paintEvent(QPaintEvent * Event) override;
-
-private:
-  void Animate();
-
-  QString FName;
-  QList<Icons::AnimationFrame> FFrames;
-  int FFirstLoopFrame;
-  int FCurrentFrame;
-  QTimer * FTimer;
 };

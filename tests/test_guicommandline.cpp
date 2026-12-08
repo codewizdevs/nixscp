@@ -930,6 +930,81 @@ static void TestSiteRemovedInLoginDialog()
   }
 }
 
+// Sites that fail to connect at startup (the restored tabs of NixSCP Pro, a
+// refused host key) never close the window, even with "Keep main window open
+// when the last session is closed" off, and bring one Login dialog, not one
+// each. Closing the last tab by hand still closes it then.
+static void TestFailedConnectKeepsWindow()
+{
+  Configuration & Config = Configuration::Instance();
+  bool KeepOpen = Config.KeepOpenWhenNoSession;
+  bool ShowLogin = Config.ShowLoginOnStartup;
+  Config.KeepOpenWhenNoSession = false;
+  Config.ShowLoginOnStartup = true;
+  {
+    CommanderWindow Window;
+    Window.show();
+    auto * Watcher = new LastSessionWatcher(&Window);
+    Watcher->SetInterval(50);
+    QCoreApplication::processEvents();
+    // the errors are answered as a user would (Esc), the Login dialogs counted
+    int Errors = 0;
+    int Logins = 0;
+    QTimer Answer;
+    QObject::connect(&Answer, &QTimer::timeout, [&Errors, &Logins]()
+    {
+      auto * Dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      if (Dialog == nullptr)
+      {
+        return;
+      }
+      if (qobject_cast<LoginDialog *>(Dialog) != nullptr)
+      {
+        Logins++;
+      }
+      else
+      {
+        Errors++;
+      }
+      Dialog->reject();
+    });
+    Answer.start(50);
+    for (int Index = 0; Index < 3; Index++)
+    {
+      // a refused port: a refused host key fails the same way ("Host key wasn't verified!")
+      SessionData Data;
+      Data.Name = QStringLiteral("refused-%1").arg(Index);
+      Data.HostName = QStringLiteral("127.0.0.1");
+      Data.PortNumber = 1;
+      Data.UserName = QStringLiteral("u");
+      Data.FSProtocol = fsSFTP;
+      Window.OpenSession(Data);
+    }
+    // (an earlier test's RejectLoginDialogsFor may still be running: its count too)
+    int Before = RejectedLoginDialogs;
+    auto AllLogins = [&Logins, Before]() { return Logins + (RejectedLoginDialogs - Before); };
+    CHECK(WaitUntil([&Errors, &AllLogins]() { return (Errors == 3) && (AllLogins() >= 1); }, 20000));
+    WaitUntil([]() { return false; }, 1000);
+    CHECK_EQ(Errors, 3);
+    CHECK_EQ(AllLogins(), 1);
+    CHECK(Window.isVisible());
+    // by hand: the window closes (the option is off)
+    QAction * Close = nullptr;
+    for (QAction * A : Window.findChildren<QAction *>())
+    {
+      if (A->objectName() == QStringLiteral("CloseTabAction")) Close = A;
+    }
+    CHECK(Close != nullptr);
+    if (Close != nullptr)
+    {
+      Close->trigger();
+      CHECK(WaitUntil([&Window]() { return !Window.isVisible(); }, 3000));
+    }
+  }
+  Config.KeepOpenWhenNoSession = KeepOpen;
+  Config.ShowLoginOnStartup = ShowLogin;
+}
+
 static void TestStandaloneOperations(const QString & Scratch)
 {
   // URL pointing to a file: download (Copy dialog accepted by /defaults=1)
@@ -1103,6 +1178,8 @@ int main(int argc, char * argv[])
   TestUrlHandler(Scratch.path());
   std::printf("- %s\n", "TestSingleInstance"); std::fflush(stdout);
   TestSingleInstance(Scratch.path());
+  std::printf("- %s\n", "TestFailedConnectKeepsWindow"); std::fflush(stdout);
+  TestFailedConnectKeepsWindow();
   TestServerNameLength(Scratch.path());
   TestSiteRemovedInLoginDialog();
 

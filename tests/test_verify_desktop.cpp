@@ -147,7 +147,8 @@ static int IconThemeChild(const QString & Theme, const QString & SheetDir)
   int Bad = 0;
   for (const QString & Name : Icons::FallbackNames())
   {
-    Row R{Name, Icons::FallbackThemeIconName(Name), Icons::Get(Name)};
+    // NixSCP's own glyphs are drawn, not taken from the theme
+    Row R{Name, Icons::IsOwnGlyph(Name) ? QStringLiteral("(NixSCP)") : Icons::FallbackThemeIconName(Name), Icons::Get(Name)};
     if (R.Icon.isNull() || R.Icon.pixmap(16).isNull())
     {
       std::printf("MISSING %s\n", qPrintable(Name));

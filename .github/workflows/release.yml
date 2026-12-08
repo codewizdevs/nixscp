@@ -1,7 +1,6 @@
 # Builds NixSCP packages (.deb / .rpm) inside each target distribution's own
 # container, so libraries and package dependencies match that distribution,
 # and attaches them to the GitHub release of the pushed version tag.
-# Packages use the desktop icon theme (NIXSCP_WINSCP_ICONS=OFF).
 name: Release packages
 
 on:
@@ -64,7 +63,6 @@ jobs:
       - name: Configure
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
-            -DNIXSCP_WINSCP_ICONS=OFF \
             -DNIXSCP_PACKAGE_SUFFIX=${{ matrix.suffix }} \
             -DCPACK_GENERATOR=${{ matrix.generator }}
 
@@ -104,8 +102,8 @@ jobs:
     container: ubuntu:24.04
     env:
       QT_VERSION: 6.8.3
-      OPENSSL_VERSION: 3.5.9
-      OPENSSL_SHA256: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+      OPENSSL_VERSION: 3.5.10
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
       LIBSSH_VERSION: 0.11.5
       LIBSSH_SHA256: 6898ba9dd836d618b71dc7a4bb786a502c173cef5cafbf20fe5e0567ba4ea30c
       DEPS: /opt/nixscp-deps
@@ -154,7 +152,7 @@ jobs:
           export QMAKE="$QT_DIR/bin/qmake"
           export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so"
           export EXTRA_QT_PLUGINS="svg;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
-          export CMAKE_ARGS="-G Ninja -DCMAKE_PREFIX_PATH=$QT_DIR -DNIXSCP_WINSCP_ICONS=OFF -DNIXSCP_BUILD_TESTS=OFF"
+          export CMAKE_ARGS="-G Ninja -DCMAKE_PREFIX_PATH=$QT_DIR -DNIXSCP_BUILD_TESTS=OFF"
           packaging/build-appimage.sh "$PWD/appimage"
           ls -l appimage
 

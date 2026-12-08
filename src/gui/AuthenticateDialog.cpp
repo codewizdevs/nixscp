@@ -40,15 +40,16 @@ AuthenticateDialog::AuthenticateDialog(QWidget * Parent) :
   Layout->setContentsMargins(0, 0, 0, 0);
   Layout->setSpacing(0);
 
-  // TopPanel: LeftPanel with AnimationPaintBox + LogView
+  // TopPanel: LeftPanel with the session icon (WinSCP: AnimationPaintBox) + LogView
   FTopPanel = new QWidget(this);
   FTopPanel->setObjectName(QStringLiteral("TopPanel"));
   auto * TopLayout = new QHBoxLayout(FTopPanel);
   TopLayout->setContentsMargins(8, 8, 8, 8);
   TopLayout->setSpacing(8);
-  FAnimation = new FrameAnimation(FTopPanel);
-  FAnimation->setObjectName(QStringLiteral("AnimationPaintBox"));
-  TopLayout->addWidget(FAnimation, 0, Qt::AlignTop);
+  FIcon = new QLabel(FTopPanel);
+  FIcon->setObjectName(QStringLiteral("AnimationPaintBox"));
+  FIcon->setFixedSize(32, 32);
+  TopLayout->addWidget(FIcon, 0, Qt::AlignTop);
   FLogView = new QListWidget(FTopPanel);
   FLogView->setObjectName(QStringLiteral("LogView"));
   FLogView->setSelectionMode(QAbstractItemView::NoSelection);
@@ -172,7 +173,13 @@ AuthenticateDialog::~AuthenticateDialog()
 void AuthenticateDialog::Init(const QString & SessionName, bool Secure)
 {
   FSessionName = SessionName;
-  FAnimation->Init(Secure ? QStringLiteral("ConnectingSecure") : QStringLiteral("ConnectingInsecure"));
+  // (WinSCP plays a connecting animation here)
+  QIcon Icon = Icons::FromTheme(Secure ? QStringLiteral("channel-secure network-server") : QStringLiteral("channel-insecure network-server"));
+  if (Icon.isNull())
+  {
+    Icon = style()->standardIcon(QStyle::SP_ComputerIcon);
+  }
+  FIcon->setPixmap(Icon.pixmap(32, 32));
   AdjustControls();
 }
 
@@ -180,7 +187,6 @@ void AuthenticateDialog::ShowAsModal()
 {
   setWindowModality(Qt::ApplicationModal);
   show();
-  FAnimation->Start();
 }
 
 void AuthenticateDialog::Log(const QString & Message, const QString & Additional)
@@ -402,7 +408,6 @@ bool AuthenticateDialog::Execute(const QString & Status, QWidget * Panel, QWidge
   bool FixHeight, bool Zoom, bool ForceLog)
 {
   bool WasVisible = isVisible();
-  FAnimation->Stop();
   FStatus = Status;
   DefaultButton->setDefault(true);
   QSize PrevSize = size();
@@ -458,10 +463,6 @@ bool AuthenticateDialog::Execute(const QString & Status, QWidget * Panel, QWidge
     setMinimumSize(PrevMinimum);
     setMaximumSize(PrevMaximum);
     resize(PrevSize);
-  }
-  else
-  {
-    FAnimation->Start();
   }
   return FResult;
 }

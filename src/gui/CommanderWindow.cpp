@@ -836,7 +836,7 @@ bool CommanderWindow::CanCloseQueue(SessionTab * Tab)
     qtWarning, qaOK | qaCancel) == qaOK);
 }
 
-void CommanderWindow::CloseTab(SessionTab * Tab, bool KeepOne)
+void CommanderWindow::CloseTab(SessionTab * Tab, bool KeepOne, bool ByUser)
 {
   if (Tab->Connecting || (Connected(Tab) && Tab->OperationRunning))
   {
@@ -868,8 +868,9 @@ void CommanderWindow::CloseTab(SessionTab * Tab, bool KeepOne)
     SessionTab * Replacement = CreateTab(-1, true);
     Replacement->Implicit = true;
     // TCustomScpExplorerForm::NeedSession: without "Keep main window open
-    // when the last session is closed" the application terminates
-    if (!Configuration::Instance().KeepOpenWhenNoSession)
+    // when the last session is closed" the application terminates, when the
+    // user closed it: not because a connection failed or a host key was refused
+    if (ByUser && !Configuration::Instance().KeepOpenWhenNoSession)
     {
       QTimer::singleShot(0, this, &QWidget::close);
     }
@@ -1482,6 +1483,33 @@ void CommanderWindow::NewSession()
   }
 }
 
+void CommanderWindow::LoginAfterFailedConnect()
+{
+  // one Login dialog: with "Show Login dialog on startup and when the last
+  // session is closed", the last session watcher shows it (LastSessionWatcher);
+  // an earlier failure's may be open already
+  if ((property("LastSessionWatched").toBool() && !property("HandlesLastSessionClosed").toBool() &&
+       Configuration::Instance().ShowLoginOnStartup) ||
+      !findChildren<LoginDialog *>(Qt::FindDirectChildrenOnly).isEmpty())
+  {
+    return;
+  }
+  // several sites failing at once show their errors on top of each other: the
+  // last one answered decides
+  if (FFailureReports > 0)
+  {
+    return;
+  }
+  for (SessionTab * Tab : FTabs)
+  {
+    if (Tab->Connecting || Connected(Tab))
+    {
+      return;
+    }
+  }
+  NewSession();
+}
+
 void CommanderWindow::OpenSession(const SessionData & Data)
 {
   if (!Data.CanLogin() && Data.IsLocalBrowser())
@@ -1690,7 +1718,9 @@ void CommanderWindow::ConnectTab(SessionTab * Tab, const SessionData & Data, con
       else
       {
         DesktopIntegration::FlashOnBackground(this);
+        FFailureReports++;
         ShowErrorMessage(this, Result.Message, Result.MoreMessages);
+        FFailureReports--;
         // TTerminalManager::NewSessions: "When opening workspace/folder, keep
         // the sessions open, even if they fail to connect"
         if (FTabs.contains(Tab) && !Tab->Permanent)
@@ -1699,12 +1729,11 @@ void CommanderWindow::ConnectTab(SessionTab * Tab, const SessionData & Data, con
           {
             // The tab of a session that never opened is freed (and replaced by a
             // local browser when it was the last one), as WinSCP
-            SessionData Failed = Tab->Data;
-            CloseTab(Tab);
-            Q_UNUSED(Failed);
+            CloseTab(Tab, true, false);
           }
-          // As WinSCP: return to Login dialog after failed connect
-          QTimer::singleShot(0, this, &CommanderWindow::NewSession);
+          // As WinSCP: return to Login dialog after failed connect (once, when
+          // the other sites being opened, e.g. the restored tabs, are done too)
+          QTimer::singleShot(0, this, &CommanderWindow::LoginAfterFailedConnect);
         }
       }
       if (FTabs.contains(Tab))
@@ -3384,7 +3413,7 @@ void CommanderWindow::PasteFromClipboard()
           if (Data.ParseUrl(Value, Info) &&
               (((Info & SessionData::ParsedUnsafeSettings) == 0) ||
                (MessageDialog(this, QStringLiteral("**Use potentially unsafe session settings?**\n\nThe provided session URL contains potentially "
-                  "unsafe settings. Proceed only if you trust its source."), qtConfirmation, qaOK | qaCancel) == qaOK)))
+                  "unsafe settings. Proceed only if you trust its source."), qtWarning, qaOK | qaCancel) == qaOK)))
           {
             OpenSession(Data);
           }

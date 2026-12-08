@@ -26,7 +26,7 @@ VERSION="$(sed -n 's/^project(nixscp VERSION \([0-9.]*\).*/\1/p' "$SOURCE_DIR/CM
 export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
 cmake -S "$SOURCE_DIR" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$QT_DIR" -DCMAKE_OSX_ARCHITECTURES="$ARCHS" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS" \
-  -DNIXSCP_WINSCP_ICONS=OFF -DNIXSCP_BUILD_TESTS="$BUILD_TESTS"
+  -DNIXSCP_BUILD_TESTS="$BUILD_TESTS"
 cmake --build "$BUILD_DIR"
 echo "build-macos: built; assembling the bundle"
 ls -la "$BUILD_DIR/NixSCP.app/Contents/MacOS" "$BUILD_DIR/nixscp-cli"

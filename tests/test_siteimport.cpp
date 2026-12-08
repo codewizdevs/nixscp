@@ -59,6 +59,7 @@ static void TestOpenssh(const QString & Home)
     "  HostName=db.internal\n"
     "  ProxyJump admin@bastion:2200\n"
     "  ForwardAgent yes\n"
+    "  GSSAPIDelegateCredentials yes\n"
     "\n"
     "Host bastion\n"
     "  IdentityFile \"/keys/bastion key\"\n"
@@ -108,6 +109,8 @@ static void TestOpenssh(const QString & Home)
     CHECK(D.TunnelPortNumber == 2200);
     CHECK(D.TunnelUserName == QStringLiteral("admin"));
     CHECK(D.TunnelPublicKeyFile == QStringLiteral("/keys/bastion key"));
+    // delegation (WinSCP issue 2493: it used to land in the key exchange flag)
+    CHECK(D.GSSAPIFwdTGT && !D.AuthGSSAPIKEX);
   }
   int Included = IndexOf(List, QStringLiteral("included"));
   CHECK(Included >= 0);
@@ -161,6 +164,9 @@ static void TestOpensshProxyJumpCycle()
   SiteImport::ImportFromOpenssh(Data, Lines);
   CHECK(Data.Tunnel);
   CHECK(Data.TunnelHostName == QStringLiteral("b"));
+  // the jump host's own ProxyJump is not followed (WinSCP issue 2494): a
+  // chain a -> b -> gateway would be two jumps, which are not supported
+  CHECK(Data.TunnelHostName != QStringLiteral("gateway"));
   SessionData Other;
   Other.Name = QStringLiteral("other");
   SiteImport::ImportFromOpenssh(Other, Lines);

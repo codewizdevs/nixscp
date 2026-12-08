@@ -25,7 +25,6 @@ class QVBoxLayout;
 class QWidget;
 class QAction;
 class QLineEdit;
-class FrameAnimation;
 
 // TTerminal::DisplayBanner options / params (core/Terminal.h)
 const int boDisableNeverShowAgain = 0x01;
@@ -112,7 +111,7 @@ private:
   bool FExecuting = false;
 
   QWidget * FTopPanel;
-  FrameAnimation * FAnimation;
+  class QLabel * FIcon;
   QListWidget * FLogView;
   QStringList FHints;
 

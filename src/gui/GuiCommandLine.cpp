@@ -1463,6 +1463,9 @@ LastSessionWatcher::LastSessionWatcher(CommanderWindow * Window) :
   connect(FTimer, &QTimer::timeout, this, &LastSessionWatcher::Check);
   // Sessions (Terminal) and the Login dialog are children of the window
   Window->installEventFilter(this);
+  // the window leaves the Login dialog after failed connects to it
+  // (CommanderWindow::LoginAfterFailedConnect): one Login dialog, not two
+  Window->setProperty("LastSessionWatched", true);
   FLastCount = SessionCount();
 }
 

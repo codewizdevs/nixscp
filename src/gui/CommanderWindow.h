@@ -199,7 +199,15 @@ private:
   // Tabs
   SessionTab * CreateTab(int Index = -1, bool LocalBrowser = false, const QString & LocalDirectory = QString(),
     const QString & OtherLocalDirectory = QString());
-  void CloseTab(SessionTab * Tab, bool KeepOne = true);
+  // ByUser: the user closed it (a tab, a disconnect). Only then may closing the
+  // last session close the window (KeepOpenWhenNoSession off); a connection that
+  // failed or was refused never does
+  void CloseTab(SessionTab * Tab, bool KeepOne = true, bool ByUser = true);
+  // After a failed connect: the Login dialog, once no session is left (connected
+  // or connecting) and none is open already
+  void LoginAfterFailedConnect();
+  // failed connects whose error message is still shown
+  int FFailureReports = 0;
   void ActivateTab(SessionTab * Tab);
   void UpdateTabCaption(SessionTab * Tab);
   QString TabCaption(SessionTab * Tab) const;

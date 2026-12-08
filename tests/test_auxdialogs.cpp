@@ -79,6 +79,8 @@ static QString ScreenshotDir;
 
 #define CHECK(Cond) \
   do { if (!(Cond)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Cond); std::fflush(stdout); Failures++; } } while (0)
+#define CHECK_MSG(Cond, Msg) \
+  do { if (!(Cond)) { std::printf("FAIL %s:%d: %s (%s)\n", __FILE__, __LINE__, #Cond, qPrintable(Msg)); std::fflush(stdout); Failures++; } } while (0)
 #define CHECK_EQ(A, B) \
   do { auto VA = (A); auto VB = (B); if (!(VA == VB)) { std::printf("FAIL %s:%d: %s == %s (\"%s\" vs \"%s\")\n", __FILE__, __LINE__, #A, #B, \
     qPrintable(QVariant::fromValue(VA).toString()), qPrintable(QVariant::fromValue(VB).toString())); std::fflush(stdout); Failures++; } } while (0)
@@ -1145,21 +1147,38 @@ static void TestLoginNote()
   {
     return;
   }
+  auto * AgentInfo = Dialog.findChild<QLabel *>(QStringLiteral("AgentInfo"));
+  CHECK(AgentInfo != nullptr);
+  if (AgentInfo == nullptr)
+  {
+    return;
+  }
   Select(Shop->Name);
   CHECK(Memo->isVisible() && Memo->isReadOnly());
   CHECK_EQ(Memo->toPlainText(), Shop->Note);
-  CHECK(Edit->isVisible() && Edit->isEnabled() && !Save->isVisible());
-  CHECK(Read->isEnabled() && !Read->isChecked() && !Write->isChecked());
+  // one Edit for everything: a site's note has no Edit of its own
+  CHECK(!Edit->isVisible() && !Save->isVisible());
+  // the checkboxes show the settings, grayed until Edit
+  CHECK(Read->isVisible() && !Read->isEnabled() && !Read->isChecked() && !Write->isEnabled() && !Write->isChecked());
   CHECK(Info->text().contains(QStringLiteral("of 64 KB")));
+  // the name for agents, without opening Agent Access...
+  CHECK(AgentInfo->isVisible());
+  CHECK_EQ(AgentInfo->text(), QStringLiteral("Agents: off"));
   Screenshot(&Dialog, QStringLiteral("login-note"));
-  // edit and save, without editing the site
-  Edit->click();
-  CHECK(!Memo->isReadOnly() && Save->isVisible() && !Edit->isVisible());
-  Memo->setPlainText(Shop->Note + QStringLiteral("\nChecked on 2026-11-12."));
-  Screenshot(&Dialog, QStringLiteral("login-note-editing"));
-  Save->click();
-  CHECK(Shop->Note.endsWith(QStringLiteral("Checked on 2026-11-12.")));
-  CHECK(Memo->isReadOnly() && Edit->isVisible());
+  // New Site does not take the values of the site looked at before
+  {
+    Tree->setCurrentItem(Tree->topLevelItem(0));
+    QCoreApplication::processEvents();
+    QLineEdit * Host = nullptr;
+    for (QLabel * L : Dialog.findChildren<QLabel *>())
+    {
+      if (L->text() == QStringLiteral("&Hostname:")) Host = qobject_cast<QLineEdit *>(L->buddy());
+    }
+    CHECK((Host != nullptr) && Host->text().isEmpty());
+    CHECK(Memo->toPlainText().isEmpty());
+    CHECK_EQ(AgentInfo->text(), QStringLiteral("Agents: off"));
+    Select(Shop->Name);
+  }
   // The site's Edit edits the note with it: typed into, saved by the site's Save
   // (it used to hide an empty note and leave a written one read-only)
   {
@@ -1192,6 +1211,9 @@ static void TestLoginNote()
       QCoreApplication::processEvents();
       CHECK(Memo->isVisible() && !Memo->isReadOnly());
       CHECK(!Edit->isVisible() && !Save->isVisible());
+      // shown while editing too; agents reach SFTP and SCP sites only
+      CHECK(Read->isVisible() && !Read->isEnabled());
+      CHECK(!AgentInfo->isVisible());
       CHECK(Info->text().contains(QStringLiteral("Saved with the site")));
       Type(QStringLiteral("Port 2121 only"));
       CHECK_EQ(Memo->toPlainText(), QStringLiteral("Port 2121 only"));
@@ -1201,7 +1223,7 @@ static void TestLoginNote()
       QCoreApplication::processEvents();
       std::shared_ptr<SessionData> SavedFtp = Sites.FindByName(QStringLiteral("Old FTP"));
       CHECK((SavedFtp != nullptr) && (SavedFtp->Note == QStringLiteral("Port 2121 only")));
-      CHECK(Memo->isVisible() && Memo->isReadOnly() && Edit->isVisible());
+      CHECK(Memo->isVisible() && Memo->isReadOnly() && !Edit->isVisible());
       CHECK_EQ(Memo->toPlainText(), QStringLiteral("Port 2121 only"));
       // a site with a note: changed in place, and the other fields still saved
       Select(Shop->Name);
@@ -1238,29 +1260,75 @@ static void TestLoginNote()
       QCoreApplication::processEvents();
       SavedShop = Sites.FindByName(QStringLiteral("Shop production"));
       CHECK((SavedShop != nullptr) && SavedShop->Note.endsWith(QStringLiteral("Disk check weekly.")));
-      // the panel's own Edit still works afterwards
-      Select(Shop->Name);
-      CHECK(Edit->isVisible() && Edit->isEnabled());
       Shop = SavedShop;
+      // The agent checkboxes: ticked while the site is edited, without a
+      // question (the watchdog fails the test on any dialog), saved by Save
+      auto Stored = [&Sites]() { return Sites.FindByName(QStringLiteral("Shop production")); };
+      auto Click = [](QWidget * W) { qobject_cast<QAbstractButton *>(W)->click(); QCoreApplication::processEvents(); };
+      Select(Shop->Name);
+      Click(SiteEdit);
+      CHECK(Read->isEnabled() && Write->isEnabled() && !Read->isChecked());
+      Click(Read);
+      // nothing saved yet; the agent line shows what Save sets
+      CHECK_EQ(Stored()->AgentAccess, int(AgentAccess::amOff));
+      CHECK_MSG(AgentInfo->text() == QStringLiteral("Agents: Shop production \u00b7 note \u00b7 asks each time"), AgentInfo->text());
+      Screenshot(&Dialog, QStringLiteral("login-site-edit-checks"));
+      // Cancel drops it
+      Click(SiteCancel);
+      CHECK(!Read->isChecked() && !Read->isEnabled());
+      CHECK_EQ(Stored()->AgentAccess, int(AgentAccess::amOff));
+      CHECK_EQ(AgentInfo->text(), QStringLiteral("Agents: off"));
+      // Agent Access was off: Save turns it on, asking each time, for the note only
+      Click(SiteEdit);
+      Click(Read);
+      SiteSave->trigger();
+      QCoreApplication::processEvents();
+      CHECK_EQ(Stored()->AgentAccess, int(AgentAccess::amAsk));
+      CHECK_EQ(Stored()->AgentPermissions, int(AgentAccess::apNoteRead));
+      CHECK(Read->isChecked() && !Read->isEnabled() && Memo->isReadOnly());
+      CHECK((Stored() != nullptr) && Stored()->Note.endsWith(QStringLiteral("Disk check weekly.")));
+      // Allow Agent Edit takes Allow Agent Access with it
+      Click(SiteEdit);
+      Click(Read);
+      CHECK(!Read->isChecked() && !Write->isChecked());
+      Click(Write);
+      CHECK(Read->isChecked() && Write->isChecked());
+      SiteSave->trigger();
+      QCoreApplication::processEvents();
+      CHECK_EQ(Stored()->AgentPermissions, int(AgentAccess::apNoteRead | AgentAccess::apNoteWrite));
+      CHECK_MSG(AgentInfo->text().contains(QStringLiteral("note (edit)")), AgentInfo->text());
+      // another site with the same name for agents: both are reached by their
+      // site names (AgentAccess::AgentAddress), and the line says so
+      auto Twin = std::make_shared<SessionData>(*Stored());
+      Twin->Name = QStringLiteral("Shop copy");
+      Twin->AgentName = QStringLiteral("Shop production");
+      Sites.Add(Twin);
+      Select(Ftp->Name);
+      Select(Shop->Name);
+      auto * Clash = Dialog.findChild<QLabel *>(QStringLiteral("AgentClash"));
+      CHECK((Clash != nullptr) && Clash->isVisible());
+      CHECK_MSG((Clash != nullptr) && (Clash->text() == QStringLiteral("\"Shop production\" is also used by Shop copy, so agents use the full site names.")), Clash->text());
+      CHECK_MSG(AgentInfo->text().startsWith(QStringLiteral("Agents: Shop production \u00b7")), AgentInfo->text());
+      Sites.Remove(QStringLiteral("Shop copy"));
+      Select(Ftp->Name);
+      // an FTP site: Agent Access... is off while editing, as the checkboxes
+      Click(SiteEdit);
+      QPushButton * AgentAccess = FindButton(&Dialog, QStringLiteral("A&gent Access..."));
+      CHECK((AgentAccess != nullptr) && !AgentAccess->isEnabled() && !Read->isEnabled());
+      Click(SiteCancel);
+      Select(Shop->Name);
+      CHECK(!Clash->isVisible());
+      // unticking the last permission turns Agent Access off again
+      Click(SiteEdit);
+      Click(Read);
+      CHECK(!Write->isChecked());
+      SiteSave->trigger();
+      QCoreApplication::processEvents();
+      CHECK_EQ(Stored()->AgentPermissions, 0);
+      CHECK_EQ(Stored()->AgentAccess, int(AgentAccess::amOff));
+      Shop = Stored();
     }
   }
-  // Agent Access was off: ticking asks first, and grants the note only
-  OnModal(IsA<QMessageBox>(), [](QWidget * W)
-  {
-    QPushButton * Yes = FindButton(W, QStringLiteral("&Yes"));
-    CHECK(Yes != nullptr);
-    if (Yes != nullptr) Yes->click();
-  });
-  Read->click();
-  QCoreApplication::processEvents();
-  CHECK_EQ(Shop->AgentAccess, int(AgentAccess::amAsk));
-  CHECK_EQ(Shop->AgentPermissions, int(AgentAccess::apNoteRead));
-  Write->click();
-  CHECK_EQ(Shop->AgentPermissions, int(AgentAccess::apNoteRead | AgentAccess::apNoteWrite));
-  // unticking the last permission turns Agent Access off again
-  Read->click();
-  CHECK_EQ(Shop->AgentPermissions, 0);
-  CHECK_EQ(Shop->AgentAccess, int(AgentAccess::amOff));
   // New Note: a note item in the selected folder, edited at once
   QAction * NewNote = nullptr;
   for (QAction * A : Dialog.findChildren<QAction *>())
@@ -1293,8 +1361,32 @@ static void TestLoginNote()
     CHECK((Basic != nullptr) && !Basic->isVisible());
     QPushButton * Login = FindButton(&Dialog, QStringLiteral("Login"));
     CHECK((Login != nullptr) && !Login->isEnabled());
-    CHECK(Read->isEnabled());
+    // a note item keeps the note's Edit (it has no site settings); the
+    // checkboxes are grayed until then
+    CHECK(Edit->isVisible() && Read->isVisible() && !Read->isEnabled());
     Screenshot(&Dialog, QStringLiteral("login-note-item"));
+    Edit->click();
+    CHECK(!Memo->isReadOnly() && Read->isEnabled() && Write->isEnabled());
+    Read->click();
+    CHECK_EQ(Note->AgentAccess, int(AgentAccess::amOff));
+    Save->click();
+    QCoreApplication::processEvents();
+    CHECK_EQ(Note->AgentAccess, int(AgentAccess::amAsk));
+    CHECK_EQ(Note->AgentPermissions, int(AgentAccess::apNoteRead));
+    CHECK(Memo->isReadOnly() && !Read->isEnabled() && Read->isChecked());
+    auto * NoteAgentInfo = Dialog.findChild<QLabel *>(QStringLiteral("NoteAgentInfo"));
+    CHECK((NoteAgentInfo != nullptr) && NoteAgentInfo->isVisible());
+    CHECK_MSG((NoteAgentInfo != nullptr) && (NoteAgentInfo->text() == QStringLiteral("Agents: Office/Network \u00b7 note \u00b7 asks each time")),
+      NoteAgentInfo->text());
+    CHECK(!AgentInfo->isVisible());
+    // Cancel drops a ticked box
+    Edit->click();
+    Read->click();
+    QPushButton * NoteCancel = Dialog.findChild<QPushButton *>(QStringLiteral("NoteCancel"));
+    CHECK(NoteCancel != nullptr);
+    if (NoteCancel != nullptr) NoteCancel->click();
+    QCoreApplication::processEvents();
+    CHECK(Read->isChecked() && (Note->AgentPermissions == AgentAccess::apNoteRead));
     // it stays a note after saving and loading
     Configuration::Instance().Save();
     IniFile Saved;
