@@ -13,6 +13,7 @@ The pages below cover what NixSCP adds on top of WinSCP.
 | [Local encryption and the NixSCP password](encryption.md) | The whole local configuration encrypted with your NixSCP password, recovery key, encrypted and WinSCP-compatible exports, `nixscp-cli` unlock | NixSCP Pro (free during the beta) |
 | [Teams](teams.md) | Shared, end-to-end encrypted site folders with owner/admin/member roles and one-time invite codes | NixSCP Pro (free during the beta) |
 | [New-release check](updates.md) | The startup check for new versions and Preferences > Updates | Free |
+| [Running nixscp from the terminal](command-line.md) | Putting `nixscp` and `nixscp-cli` on the `PATH` on Linux (AppImage), Windows and macOS, and why typing `nixscp` may do nothing | Free |
 | [Differences from WinSCP](differences-from-winscp.md) | What NixSCP adds or changes, and what is not ported | |
 
 The website versions of these pages are at [nixscp.com/docs](https://nixscp.com/docs).
