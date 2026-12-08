@@ -14,20 +14,6 @@ passwords encrypted (master password or NixSCP password), and Agent Access switc
 may use. The MCP server itself is started by the AI tool; it relays each tool call to the running NixSCP.
 
 
-## The NixSCP skill for Claude Code
-
-[docs/skills/nixscp/SKILL.md](skills/nixscp/SKILL.md) is a ready-made Claude Code skill: it tells the agent to use
-NixSCP instead of `ssh` and `scp`, to start with `nixscp --list`, to read a site's note before working on the server
-and add to it afterwards, to batch requests on sites that ask for approval, and how to change production files
-safely. Install it for all projects:
-
-```bash
-mkdir -p ~/.claude/skills/nixscp
-curl -fsSL https://raw.githubusercontent.com/codewizdevs/nixscp/main/docs/skills/nixscp/SKILL.md -o ~/.claude/skills/nixscp/SKILL.md
-```
-
-or copy it into `.claude/skills/nixscp/` of one project. The text works as instructions for other agents too.
-
 ## Setup
 
 Claude Code:
@@ -48,6 +34,20 @@ Other MCP clients (a stdio server entry):
 
 If `nixscp` is not on the `PATH` of the AI tool, give the full path (for example `/usr/bin/nixscp`, the AppImage
 file, or `C:\Program Files\NixSCP\nixscp.exe`).
+
+## The NixSCP skill for Claude Code
+
+[docs/skills/nixscp/SKILL.md](skills/nixscp/SKILL.md) is a ready-made Claude Code skill: it tells the agent to use
+NixSCP instead of `ssh` and `scp`, to start with `nixscp --list`, to read a site's note before working on the server
+and add to it afterwards, to batch requests on sites that ask for approval, and how to change production files
+safely. Install it for all projects:
+
+```bash
+mkdir -p ~/.claude/skills/nixscp
+curl -fsSL https://raw.githubusercontent.com/codewizdevs/nixscp/main/docs/skills/nixscp/SKILL.md -o ~/.claude/skills/nixscp/SKILL.md
+```
+
+or copy it into `.claude/skills/nixscp/` of one project. The text works as instructions for other agents too.
 
 ## Protocol
 
