@@ -8,6 +8,7 @@ The pages below cover what NixSCP adds on top of WinSCP.
 |---|---|---|
 | [Agent Access](agent-access.md) | Let AI agents and other programs use your saved SSH sites without giving them passwords or keys: permissions, approval, command rules, recordings, audit log, the `nixscp --list/--connect/--get/--put/--tunnel` commands | Free |
 | [MCP server](mcp.md) | `nixscp --mcp`: the same access for MCP clients such as Claude Code | Free |
+| [Claude Code skill](skills/nixscp/SKILL.md) | A ready-made skill that teaches Claude Code to use your servers through NixSCP, with the site notes as shared memory ([how to install](mcp.md#the-nixscp-skill-for-claude-code)) | Free |
 | [Tunnels](tunnels.md) | Saved SSH port forwards per site (Tunnels > Manage Tunnels...) | Free |
 | [Cloud sync](cloud-sync.md) | End-to-end encrypted sync of sites, passwords, preferences, workspaces, bookmarks and open tabs | NixSCP Pro (free during the beta) |
 | [Local encryption and the NixSCP password](encryption.md) | The whole local configuration encrypted with your NixSCP password, recovery key, encrypted and WinSCP-compatible exports, `nixscp-cli` unlock | NixSCP Pro (free during the beta) |
