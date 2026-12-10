@@ -275,6 +275,8 @@ bool TeamsDialog::ShareSites(QWidget * Parent, const QStringList & Names, const 
   Layout->addLayout(Form);
   auto * Keep = new QCheckBox(QStringLiteral("&Keep my own copy in my sites as well"), &Dialog);
   Keep->setToolTip(QStringLiteral("Unticked, the site moves into the team's folder (one copy, the shared one)"));
+  // the safe default: nothing of this person's moves without their say
+  Keep->setChecked(true);
   Layout->addWidget(Keep);
   auto * Buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &Dialog);
   Buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Share"));
@@ -1088,13 +1090,31 @@ void TeamsDialog::ShareFolderClicked()
   }
   QStringList List = Folders.values();
   std::sort(List.begin(), List.end(), [](const QString & A, const QString & B) { return StoredSessionList::CompareLogicalText(A, B) < 0; });
-  bool Ok = false;
-  QString Folder = QInputDialog::getItem(this, QStringLiteral("Share Folder with %1").arg(T->Name),
-    QStringLiteral("The folder's sites move into the team's folder (%1/<folder>) and every member gets them:").arg(T->Folder),
-    List, 0, false, &Ok);
-  if (Ok && !Folder.isEmpty())
+  QDialog Dialog(this);
+  Dialog.setWindowTitle(QStringLiteral("Share Folder with %1").arg(T->Name));
+  auto * Layout = new QVBoxLayout(&Dialog);
+  auto * Intro = new QLabel(QStringLiteral("The folder's sites go into the team's folder (%1/<folder>) and every member gets them "
+    "with their stored passwords:").arg(T->Folder), &Dialog);
+  Intro->setWordWrap(true);
+  auto * Pick = new QComboBox(&Dialog);
+  Pick->addItems(List);
+  auto * Keep = new QCheckBox(QStringLiteral("&Keep my own copies in my sites as well"), &Dialog);
+  Keep->setToolTip(QStringLiteral("Unticked, the sites move into the team's folder (one copy each, the shared one)"));
+  Keep->setChecked(true);
+  auto * Buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &Dialog);
+  Buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Share"));
+  connect(Buttons, &QDialogButtonBox::accepted, &Dialog, &QDialog::accept);
+  connect(Buttons, &QDialogButtonBox::rejected, &Dialog, &QDialog::reject);
+  Layout->addWidget(Intro);
+  Layout->addWidget(Pick);
+  Layout->addWidget(Keep);
+  Layout->addWidget(Buttons);
+  Dialog.resize(480, Dialog.sizeHint().height());
+  QString Folder = (Dialog.exec() == QDialog::Accepted) ? Pick->currentText() : QString();
+  if (!Folder.isEmpty())
   {
-    Run([Uuid, Folder](const auto & Done) { TeamSync::Instance().ShareFolder(Uuid, Folder, Done); });
+    bool Move = !Keep->isChecked();
+    Run([Uuid, Folder, Move](const auto & Done) { TeamSync::Instance().ShareFolder(Uuid, Folder, Move, Done); });
   }
 }
 

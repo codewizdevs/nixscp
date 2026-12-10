@@ -58,6 +58,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStyle>
+#include <QScrollBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -86,7 +87,15 @@ static const QString ConfigurationKey = QStringLiteral("Configuration");
 class SessionTreeWidget : public QTreeWidget
 {
 public:
-  explicit SessionTreeWidget(QWidget * Parent = nullptr) : QTreeWidget(Parent) {}
+  explicit SessionTreeWidget(QWidget * Parent = nullptr) : QTreeWidget(Parent)
+  {
+    // Scrolling while a site is dragged to a folder off the screen. Qt's own
+    // autoscroll (16 px, a timer restarted by every move event) hardly ever
+    // gets going with a hand that is not perfectly still: this one runs on its
+    // own clock, in a zone a fifth of the view deep, faster towards the edge
+    FAutoScroll.setInterval(40);
+    connect(&FAutoScroll, &QTimer::timeout, this, [this]() { AutoScroll(); });
+  }
 
   bool IsEditing() const { return (state() == QAbstractItemView::EditingState); }
 
@@ -102,6 +111,8 @@ protected:
     if (CanDrag && CanDrag(currentItem()))
     {
       QTreeWidget::startDrag(SupportedActions);
+      // (dropped outside, or cancelled)
+      StopAutoScroll();
     }
   }
 
@@ -109,6 +120,9 @@ protected:
   {
     if (Event->source() == this)
     {
+      FDragPos = Event->position().toPoint();
+      FScrollDebt = 0;
+      FAutoScroll.start();
       Event->acceptProposedAction();
     }
     else
@@ -124,9 +138,13 @@ protected:
       Event->ignore();
       return;
     }
-    // autoscroll
-    QTreeWidget::dragMoveEvent(Event);
-    QTreeWidgetItem * Target = NormalizeTarget(itemAt(Event->position().toPoint()));
+    FDragPos = Event->position().toPoint();
+    // in the scroll zone Qt's autoscroll (started by the base) stays out of it
+    if (ScrollZone(FDragPos) == 0)
+    {
+      QTreeWidget::dragMoveEvent(Event);
+    }
+    QTreeWidgetItem * Target = NormalizeTarget(itemAt(FDragPos));
     SetDropTarget(Target);
     if (AllowDrop(Target))
     {
@@ -141,12 +159,14 @@ protected:
 
   void dragLeaveEvent(QDragLeaveEvent * Event) override
   {
+    StopAutoScroll();
     SetDropTarget(nullptr);
     QTreeWidget::dragLeaveEvent(Event);
   }
 
   void dropEvent(QDropEvent * Event) override
   {
+    StopAutoScroll();
     SetDropTarget(nullptr);
     QTreeWidgetItem * Node = currentItem();
     QTreeWidgetItem * Target = NormalizeTarget(itemAt(Event->position().toPoint()));
@@ -171,6 +191,61 @@ protected:
 
 private:
   QTreeWidgetItem * FDropTarget = nullptr;
+  QTimer FAutoScroll;
+  QPoint FDragPos;      // the last drag position (viewport coordinates)
+  qreal FScrollDebt = 0;   // rows owed by the fractions of the ticks
+
+  // How deep the position is in the scroll zone at the top (negative) or the
+  // bottom (positive) of the view, -1..1; 0 outside the zones
+  qreal ScrollZone(const QPoint & Pos) const
+  {
+    QRect Area = viewport()->rect();
+    int Margin = qBound(24, Area.height() / 5, 72);
+    int Top = Pos.y() - Area.top();
+    int Bottom = Area.bottom() - Pos.y();
+    if (Top < Margin)
+    {
+      return -qreal(Margin - qMax(0, Top)) / Margin;
+    }
+    if (Bottom < Margin)
+    {
+      return qreal(Margin - qMax(0, Bottom)) / Margin;
+    }
+    return 0;
+  }
+
+  void AutoScroll()
+  {
+    qreal Zone = ScrollZone(FDragPos);
+    if (Zone == 0)
+    {
+      FScrollDebt = 0;
+      return;
+    }
+    // 3 rows a second at the zone's inner edge, 30 at the view's edge
+    FScrollDebt += Zone * (3 + 27 * qAbs(Zone)) * (FAutoScroll.interval() / 1000.0);
+    int Rows = static_cast<int>(FScrollDebt);
+    if (Rows == 0)
+    {
+      return;
+    }
+    FScrollDebt -= Rows;
+    QScrollBar * Bar = verticalScrollBar();
+    int Value = Bar->value();
+    // (per item, a step is a row; per pixel, a row's height)
+    Bar->setValue(Value + Rows * qMax(1, Bar->singleStep()));
+    if ((Bar->value() != Value) && NormalizeTarget)
+    {
+      // another item is under the pointer now
+      SetDropTarget(NormalizeTarget(itemAt(FDragPos)));
+    }
+  }
+
+  void StopAutoScroll()
+  {
+    FAutoScroll.stop();
+    FScrollDebt = 0;
+  }
 
   void SetDropTarget(QTreeWidgetItem * Target)
   {
@@ -193,6 +268,24 @@ private:
 
 //---------------------------------------------------------------------------
 // Helpers
+
+// The team folder ("Team: X") a stored name is in, empty for this person's own
+// sites. Sites cross that line with Share with Team and Stop Sharing only: moved
+// by hand, a team would get a site nobody chose to share, or silently lose one
+static QString TeamSideOf(const QString & Path)
+{
+  QString Top = Path.section(QLatin1Char('/'), 0, 0);
+  return Top.startsWith(CloudSettings::TeamFolderPrefix) ? Top : QString();
+}
+
+// A folder as typed: no slashes around it
+static QString CleanFolder(QString Folder)
+{
+  Folder = Folder.trimmed();
+  while (Folder.startsWith(QLatin1Char('/'))) Folder.remove(0, 1);
+  while (Folder.endsWith(QLatin1Char('/'))) Folder.chop(1);
+  return Folder;
+}
 
 static QMessageBox::StandardButton Confirm(QWidget * Parent, const QString & Message,
   QMessageBox::StandardButtons Buttons = QMessageBox::Ok | QMessageBox::Cancel)
@@ -487,6 +580,8 @@ void LoginDialog::CreateActions()
   DesktopIconAction->setVisible(DesktopIntegration::CanCreateSessionShortcut());
   RenameSessionAction = Action(QStringLiteral("&Rename"), [this]() { RenameSessionActionExecute(); });
   RenameSessionAction->setIcon(Icons::Get(QStringLiteral("rename")));
+  // for long site lists, where dragging to a folder off the screen is a chore
+  MoveToFolderAction = Action(QStringLiteral("&Move to Folder..."), [this]() { MoveToFolderActionExecute(); });
   NewSessionFolderAction = Action(QStringLiteral("Ne&w Folder..."), [this]() { NewSessionFolderActionExecute(); });
   NewNoteAction = Action(QStringLiteral("New &Note..."), [this]() { NewNoteActionExecute(); });
   NewSessionFolderAction->setIcon(Icons::Get(QStringLiteral("new-folder")));
@@ -826,6 +921,19 @@ void LoginDialog::CreateControls()
   NoteAgentInfoLabel = new ElidedLabel();
   NoteAgentInfoLabel->setObjectName(QStringLiteral("NoteAgentInfo"));
   NoteLayout->addWidget(NoteAgentInfoLabel);
+  // a note item moves to another folder while it is edited
+  auto * NoteFolderRow = new QHBoxLayout();
+  NoteFolderLabel = new QLabel(QStringLiteral("Fo&lder:"));
+  NoteFolderCombo = new QComboBox();
+  NoteFolderCombo->setEditable(true);
+  NoteFolderCombo->setObjectName(QStringLiteral("NoteFolder"));
+  NoteFolderCombo->setToolTip(QStringLiteral("The note's folder: pick one, or type a new name to create it. Empty means the top level."));
+  NoteFolderLabel->setBuddy(NoteFolderCombo);
+  NoteFolderRow->addWidget(NoteFolderLabel);
+  NoteFolderRow->addWidget(NoteFolderCombo, 1);
+  NoteLayout->addLayout(NoteFolderRow);
+  NoteFolderLabel->setVisible(false);
+  NoteFolderCombo->setVisible(false);
   // the note's settings, in two pairs: the team's, the agents'
   auto * NoteChecks = new QHBoxLayout();
   NoteTeamLabel = new QLabel(QStringLiteral("Team:"));
@@ -1370,6 +1478,8 @@ void LoginDialog::UpdateNotePanel(const SessionData & Data)
   // one Edit for everything: a site's Edit edits its note too; a note item,
   // which has no site settings, keeps the note's own
   NoteEditButton->setVisible(Stored && Data.NoteOnly && !FNoteEditing);
+  NoteFolderLabel->setVisible(Stored && Data.NoteOnly && FNoteEditing);
+  NoteFolderCombo->setVisible(Stored && Data.NoteOnly && FNoteEditing);
   NoteEditButton->setEnabled(FNoteMayEdit && !FEditing);
   NoteEditButton->setToolTip(FNoteMayEdit ? QStringLiteral("Edit the note and its settings") :
     QStringLiteral("This note is shared by a team: only the team's owners and admins edit it."));
@@ -1447,6 +1557,16 @@ void LoginDialog::StartNoteEdit()
   }
   FNoteEditing = true;
   FNoteSite = Site->Name;
+  if (Site->NoteOnly)
+  {
+    // the folders on the note's side of the team line
+    QString Side = TeamSideOf(Site->Name);
+    QSignalBlocker Block(NoteFolderCombo);
+    NoteFolderCombo->clear();
+    NoteFolderCombo->addItems(FolderChoices(Side, false));
+    NoteFolderCombo->setCurrentText(Site->FolderName());
+    NoteFolderCombo->lineEdit()->setPlaceholderText(Side.isEmpty() ? QStringLiteral("(top level)") : Side);
+  }
   UpdateNotePanel(*Site);
   UpdateControls();
   NoteMemo->setFocus();
@@ -1505,6 +1625,35 @@ bool LoginDialog::SaveNote()
     QMessageBox::warning(this, QStringLiteral("Note"), Why);
     return false;
   }
+  // the folder chosen for a note item: checked before anything is saved
+  QString NewFolder;
+  bool Moving = NoteFolderChanged();
+  if (Moving)
+  {
+    QString Side = TeamSideOf(Site->Name);
+    NewFolder = CleanFolder(NoteFolderCombo->currentText());
+    if (NewFolder.isEmpty() && !Side.isEmpty())
+    {
+      NewFolder = Side;
+    }
+    if (TeamSideOf(NewFolder) != Side)
+    {
+      ShowErrorMessage(this, Side.isEmpty() ?
+        QStringLiteral("A note goes to a team with Share with Team..., not by moving it into the team's folder.") :
+        QStringLiteral("A note leaves its team with Stop Sharing..., not by moving it out of the team's folder."));
+      return false;
+    }
+    QStringList Parts = NewFolder.split(QLatin1Char('/'));
+    for (qsizetype Index = 0; Index < Parts.size(); Index++)
+    {
+      QString Prefix = QStringList(Parts.mid(0, Index + 1)).join(QLatin1Char('/'));
+      if (FSessions.IsWorkspace(Prefix))
+      {
+        ShowErrorMessage(this, QStringLiteral("'%1' is workspace, not site folder.").arg(Prefix));
+        return false;
+      }
+    }
+  }
   // the text, Share with Team and Allow Team Edits, then the agent checkboxes
   bool TextChanged = (Text != TeamSync::Instance().NoteOf(*Site).Text);
   NoteSaveButton->setEnabled(false);
@@ -1537,7 +1686,48 @@ bool LoginDialog::SaveNote()
   }
   UpdateNotePanel(*Site);
   UpdateControls();
+  if (Moving)
+  {
+    MoveSessionToFolder(Site, NewFolder);
+  }
   return true;
+}
+
+bool LoginDialog::NoteFolderChanged() const
+{
+  if (!FNoteEditing || !NoteFolderCombo->isVisibleTo(this))
+  {
+    return false;
+  }
+  std::shared_ptr<SessionData> Site = FSessions.FindByName(FNoteSite);
+  if (Site == nullptr)
+  {
+    return false;
+  }
+  QString Side = TeamSideOf(Site->Name);
+  QString Folder = CleanFolder(NoteFolderCombo->currentText());
+  if (Folder.isEmpty() && !Side.isEmpty())
+  {
+    Folder = Side;
+  }
+  return (Folder != Site->FolderName());
+}
+
+QStringList LoginDialog::FolderChoices(const QString & Side, bool AllSides) const
+{
+  QStringList Result;
+  for (QTreeWidgetItem * Node : AllNodes())
+  {
+    if (IsFolderNode(Node))
+    {
+      QString Path = SessionNodePath(Node);
+      if (AllSides || (TeamSideOf(Path) == Side))
+      {
+        Result.append(Path);
+      }
+    }
+  }
+  return Result;
 }
 
 void LoginDialog::UpdateNoteChecks()
@@ -1792,7 +1982,7 @@ bool LoginDialog::EnsureNoteSaved()
   bool ChecksChanged = (Site != nullptr) && FNoteChecksStaged &&
     ((FStagedShare != FNoteShared) || (FStagedTeamEdit != FNoteTeamEdit) ||
      (Checked.AgentAccess != Site->AgentAccess) || (Checked.AgentPermissions != Site->AgentPermissions));
-  if ((Site == nullptr) || ((NoteMemo->toPlainText() == TeamSync::Instance().NoteOf(*Site).Text) && !ChecksChanged))
+  if ((Site == nullptr) || ((NoteMemo->toPlainText() == TeamSync::Instance().NoteOf(*Site).Text) && !ChecksChanged && !NoteFolderChanged()))
   {
     CancelNoteEdit();
     return true;
@@ -2527,6 +2717,7 @@ void LoginDialog::UpdateActions()
   EditCancelAction->setEnabled(FEditing);
   DeleteSessionAction->setEnabled((SiteSelected && !Special && !FEditing) || FolderOrWorkspaceSelected);
   RenameSessionAction->setEnabled((SiteSelected && !Special && !FEditing) || FolderOrWorkspaceSelected);
+  MoveToFolderAction->setEnabled(SiteSelected && !Special && !FEditing);
   DesktopIconAction->setEnabled((SiteSelected && !FEditing && !NoteItem) || (FolderOrWorkspaceSelected && HasNodeAnySession(Node)));
   LoginAction->setEnabled(CanOpen());
   // LOGIN_OPEN / LOGIN_LOGIN
@@ -3225,13 +3416,21 @@ void LoginDialog::SaveAsSession(bool ForceDialog)
     // a team site's note: through TeamSync (private, signed sites or the team's
     // channel), with its Share with Team and Allow Team Edits. If that fails, the
     // text stays in the note's editor to try again.
-    if ((TeamNote || TeamChecks) && !SaveNoteChanges(Name, NoteText, TeamNote, Share, TeamEdit))
+    if (TeamNote || TeamChecks)
     {
-      StartNoteEdit();
-      if (FNoteEditing)
+      if (SaveNoteChanges(Name, NoteText, TeamNote, Share, TeamEdit))
       {
-        NoteMemo->setPlainText(NoteText);
-        UpdateNoteInfo();
+        // the tree was reloaded before the note went to the team: show it as saved
+        ReloadSessions(Name);
+      }
+      else
+      {
+        StartNoteEdit();
+        if (FNoteEditing)
+        {
+          NoteMemo->setPlainText(NoteText);
+          UpdateNoteInfo();
+        }
       }
     }
   }
@@ -3600,30 +3799,54 @@ void LoginDialog::SessionTreeEdited(QTreeWidgetItem * Node)
 // A note in the site list, with no server behind it: office network details,
 // who to call, anything that belongs with the sites
 // The name of a new note item ("use / for a folder"); empty when cancelled
-QString LoginDialog::AskNoteName(const QString & Default)
+QString LoginDialog::AskNoteName(const QString & Folder, const QString & Name)
 {
-  QInputDialog Dialog(this);
+  QDialog Dialog(this);
+  Dialog.setObjectName(QStringLiteral("CreateNoteDialog"));
   Dialog.setWindowTitle(QStringLiteral("Create Note"));
-  Dialog.setLabelText(QStringLiteral("Note name (use / for a folder):"));
-  Dialog.setTextValue(Default);
-  QTimer::singleShot(0, &Dialog, [&Dialog, Default]()
+  HelpSystem::InstallFormHelp(&Dialog, QStringLiteral("ui_login#management"));
+  auto * Layout = new QVBoxLayout(&Dialog);
+  auto * NameLabel = new QLabel(QStringLiteral("&Note name:"), &Dialog);
+  auto * NameEdit = new QLineEdit(Name, &Dialog);
+  NameEdit->setObjectName(QStringLiteral("NoteName"));
+  NameLabel->setBuddy(NameEdit);
+  auto * FolderLabel = new QLabel(QStringLiteral("In &folder:"), &Dialog);
+  auto * Combo = new QComboBox(&Dialog);
+  Combo->setObjectName(QStringLiteral("NoteFolder"));
+  Combo->setEditable(true);
+  // any folder: in a team's the note is the team's (private until shared)
+  Combo->addItems(FolderChoices(QString(), true));
+  Combo->setCurrentText(Folder);
+  Combo->lineEdit()->setPlaceholderText(QStringLiteral("(top level)"));
+  Combo->setToolTip(QStringLiteral("Pick a folder, or type a new name to create it. In a team's folder the note is the team's: "
+    "private until you share it."));
+  FolderLabel->setBuddy(Combo);
+  auto * Buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &Dialog);
+  Buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Create"));
+  connect(Buttons, &QDialogButtonBox::accepted, &Dialog, &QDialog::accept);
+  connect(Buttons, &QDialogButtonBox::rejected, &Dialog, &QDialog::reject);
+  connect(NameEdit, &QLineEdit::textChanged, &Dialog, [Buttons](const QString & Text)
   {
-    if (QLineEdit * Edit = Dialog.findChild<QLineEdit *>())
-    {
-      qsizetype P = Default.lastIndexOf(QLatin1Char('/'));
-      Edit->setSelection(static_cast<int>(P + 1), static_cast<int>(Default.size() - P - 1));
-    }
+    Buttons->button(QDialogButtonBox::Ok)->setEnabled(!CleanFolder(Text).isEmpty());
   });
+  Layout->addWidget(NameLabel);
+  Layout->addWidget(NameEdit);
+  Layout->addWidget(FolderLabel);
+  Layout->addWidget(Combo);
+  Layout->addWidget(Buttons);
+  Dialog.resize(480, Dialog.sizeHint().height());
+  NameEdit->selectAll();
+  NameEdit->setFocus();
   if (Dialog.exec() != QDialog::Accepted)
   {
     return QString();
   }
-  QString Name = Dialog.textValue().trimmed();
-  while (Name.endsWith(QLatin1Char('/')))
+  QString Leaf = CleanFolder(NameEdit->text());
+  if (Leaf.isEmpty())
   {
-    Name.chop(1);
+    return QString();
   }
-  return Name;
+  return SessionData::ComposePath(CleanFolder(Combo->currentText()), Leaf);
 }
 
 void LoginDialog::NewNoteActionExecute()
@@ -3634,7 +3857,7 @@ void LoginDialog::NewNoteActionExecute()
   }
   QTreeWidgetItem * ParentNode = SessionFolderNode(Selected());
   QString ParentPath = SessionNodePath(ParentNode);
-  QString Name = AskNoteName((ParentPath.isEmpty() ? QString() : (ParentPath + QLatin1Char('/'))) + QStringLiteral("New note"));
+  QString Name = AskNoteName(ParentPath, QStringLiteral("New note"));
   if (Name.isEmpty())
   {
     return;
@@ -3664,7 +3887,7 @@ void LoginDialog::LoadNewNote()
   NoteMemo->setPlaceholderText(QStringLiteral("Write a note that is not about one server: Wi-Fi and VPN details, "
     "who to call, a checklist. Save asks for its name; then it is in the site list, syncs, and can be shared with a team."));
   for (QWidget * W : std::initializer_list<QWidget *>{NoteTeamLabel, NoteShareCheck, NoteTeamEditCheck, NoteAgentsLabel,
-    NoteAgentReadCheck, NoteAgentWriteCheck, NoteAgentInfoLabel, NoteEditButton, NoteCancelButton})
+    NoteAgentReadCheck, NoteAgentWriteCheck, NoteAgentInfoLabel, NoteEditButton, NoteCancelButton, NoteFolderLabel, NoteFolderCombo})
   {
     W->setVisible(false);
   }
@@ -3695,7 +3918,7 @@ void LoginDialog::SaveNewNote()
   {
     First = First.left(40).trimmed();
   }
-  QString Name = AskNoteName(First.isEmpty() ? QStringLiteral("New note") : First);
+  QString Name = AskNoteName(QString(), First.isEmpty() ? QStringLiteral("New note") : First);
   if (Name.isEmpty())
   {
     // the text stays here
@@ -3800,7 +4023,13 @@ void LoginDialog::SessionTreeDropped(QTreeWidgetItem * Node, QTreeWidgetItem * D
   {
     return;
   }
-  QString Path = SessionData::ComposePath(SessionNodePath(DropTarget), Session->LocalName());
+  MoveSessionToFolder(Session, SessionNodePath(DropTarget));
+}
+
+// Moves a stored site into Folder (empty: the top level) under its own name
+void LoginDialog::MoveSessionToFolder(const std::shared_ptr<SessionData> & Session, const QString & Folder)
+{
+  QString Path = SessionData::ComposePath(Folder, Session->LocalName());
   if (!SessionNameValidate(Path, Session->SessionName()))
   {
     return;
@@ -3813,6 +4042,82 @@ void LoginDialog::SessionTreeDropped(QTreeWidgetItem * Node, QTreeWidgetItem * D
   ReloadSessions(Path);
 }
 
+void LoginDialog::MoveToFolderActionExecute()
+{
+  QTreeWidgetItem * Node = Selected();
+  std::shared_ptr<SessionData> Session = SelectedSession();
+  if ((Node == nullptr) || !IsSiteNode(Node) || (Session == nullptr) || Session->Special || !EnsureNotEditing())
+  {
+    return;
+  }
+  QString Current = Session->FolderName();
+  QString Side = TeamSideOf(Session->Name);
+  // the folders on the site's side of the team line, in the tree's order
+  QStringList Folders = FolderChoices(Side, false);
+  QDialog Dialog(this);
+  Dialog.setObjectName(QStringLiteral("MoveToFolderDialog"));
+  Dialog.setWindowTitle(QStringLiteral("Move to Folder"));
+  HelpSystem::InstallFormHelp(&Dialog, QStringLiteral("ui_login#management"));
+  auto * Layout = new QVBoxLayout(&Dialog);
+  auto * Label = new QLabel(QStringLiteral("Move \"%1\" to the &folder:").arg(Session->LocalName()), &Dialog);
+  auto * Combo = new QComboBox(&Dialog);
+  Combo->setObjectName(QStringLiteral("MoveToFolder"));
+  Combo->setEditable(true);
+  Combo->addItems(Folders);
+  Combo->setCurrentText(Current);
+  Combo->lineEdit()->selectAll();
+  Combo->lineEdit()->setPlaceholderText(Side.isEmpty() ? QStringLiteral("(top level)") : Side);
+  Label->setBuddy(Combo);
+  auto * Hint = new QLabel(Side.isEmpty() ?
+    QStringLiteral("Type a new name to create the folder. Leave it empty for the top level. "
+      "A site goes to a team with Share with Team..., not by moving it into the team's folder.") :
+    QStringLiteral("Type a new name to create the folder inside the team. "
+      "A site leaves the team with Stop Sharing..., not by moving it out of the team's folder."), &Dialog);
+  Hint->setWordWrap(true);
+  Hint->setEnabled(false);
+  auto * Buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &Dialog);
+  Buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Move"));
+  connect(Buttons, &QDialogButtonBox::accepted, &Dialog, &QDialog::accept);
+  connect(Buttons, &QDialogButtonBox::rejected, &Dialog, &QDialog::reject);
+  Layout->addWidget(Label);
+  Layout->addWidget(Combo);
+  Layout->addWidget(Hint);
+  Layout->addWidget(Buttons);
+  Dialog.resize(480, Dialog.sizeHint().height());
+  if (Dialog.exec() != QDialog::Accepted)
+  {
+    return;
+  }
+  QString Folder = CleanFolder(Combo->currentText());
+  if (Folder.isEmpty() && !Side.isEmpty())
+  {
+    Folder = Side;
+  }
+  if (Folder == Current)
+  {
+    return;
+  }
+  if (TeamSideOf(Folder) != Side)
+  {
+    ShowErrorMessage(this, Side.isEmpty() ?
+      QStringLiteral("A site goes to a team with Share with Team..., not by moving it into the team's folder.") :
+      QStringLiteral("A site leaves its team with Stop Sharing..., not by moving it out of the team's folder."));
+    return;
+  }
+  // (a workspace is no site folder, nor is anything in one)
+  QStringList Parts = Folder.split(QLatin1Char('/'));
+  for (qsizetype Index = 0; Index < Parts.size(); Index++)
+  {
+    QString Prefix = QStringList(Parts.mid(0, Index + 1)).join(QLatin1Char('/'));
+    if (FSessions.IsWorkspace(Prefix))
+    {
+      ShowErrorMessage(this, QStringLiteral("'%1' is workspace, not site folder.").arg(Prefix));
+      return;
+    }
+  }
+  MoveSessionToFolder(Session, Folder);
+}
+
 QTreeWidgetItem * LoginDialog::NormalizeDropTarget(QTreeWidgetItem * DropTarget) const
 {
   return IsWorkspaceNode(DropTarget) ? DropTarget : SessionFolderNode(DropTarget);
@@ -3821,7 +4126,8 @@ QTreeWidgetItem * LoginDialog::NormalizeDropTarget(QTreeWidgetItem * DropTarget)
 bool LoginDialog::SessionAllowDrop(QTreeWidgetItem * DropTarget) const
 {
   QTreeWidgetItem * Node = Selected();
-  return (Node != nullptr) && IsSiteNode(Node) && (Node->parent() != DropTarget) && ((DropTarget == nullptr) || IsFolderNode(DropTarget));
+  return (Node != nullptr) && IsSiteNode(Node) && (Node->parent() != DropTarget) && ((DropTarget == nullptr) || IsFolderNode(DropTarget)) &&
+    (TeamSideOf(SessionNodePath(Node)) == TeamSideOf(SessionNodePath(DropTarget)));
 }
 
 void LoginDialog::DesktopIconActionExecute()
@@ -4158,6 +4464,7 @@ QMenu * LoginDialog::GetSelectedNodePopupMenu()
     Menu->addAction(EditSessionAction);
     Menu->addAction(DeleteSessionAction);
     Menu->addAction(RenameSessionAction);
+    Menu->addAction(MoveToFolderAction);
     Menu->addAction(CloneToNewSiteAction);
     Menu->addAction(GenerateUrlAction2);
     Menu->addSeparator();

@@ -50,6 +50,7 @@ const Rule Rules[] = {
   {"OtherLocalDirectory", kText},
   {"Note", kNote},
   {"NoteOnly", kBool},
+  {"NoteShared", kBool},
   {"NoteTeamEdit", kBool},
   {"NoteId", kText},
   {"NoteBy", kText},

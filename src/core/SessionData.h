@@ -66,6 +66,7 @@ public:
   bool IsWorkspace;                 // IsWorkspace
   bool NoteOnly;                    // NoteOnly: a note in the site list, with no server behind it (NixSCP)
   // Notes of team sites (NixSCP, core/TeamSync): signed with the team's content
+  bool NoteShared;                  // NoteShared: the team's note, even while it is empty (TeamSync::NoteOf)
   bool NoteTeamEdit;                // NoteTeamEdit: members edit the note too (in the team's note channel)
   QString NoteId;                   // NoteId: the note's channel id, random
   QString NoteBy;                   // NoteBy: user id of who wrote the note last

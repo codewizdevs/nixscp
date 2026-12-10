@@ -200,7 +200,7 @@ static int RunStep(const QString & Dir, const QString & Step, const QString & Sh
     CHECK(!Uuid.isEmpty());
     const TeamSync::Team * T = Teams.Find(Uuid);
     CHECK((T != nullptr) && (T->Role == QStringLiteral("owner")) && !T->Key.IsEmpty());
-    CHECK(Wait([&](const auto & D) { Teams.ShareFolder(Uuid, QStringLiteral("Shared"), D); }));
+    CHECK(Wait([&](const auto & D) { Teams.ShareFolder(Uuid, QStringLiteral("Shared"), true, D); }));
     CHECK(Site(TeamFolder + QStringLiteral("/Shared/web1")) != nullptr);
     CHECK(Site(QStringLiteral("Shared/web1")) == nullptr);
     CHECK(Teams.Find(Uuid)->HeadVersion >= 1);

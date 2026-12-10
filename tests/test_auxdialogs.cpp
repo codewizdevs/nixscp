@@ -1109,6 +1109,177 @@ static bool IsNewNoteSelected(QTreeWidget * Tree)
     (Tree->currentItem()->text(0) == QStringLiteral("New Note"));
 }
 
+// 1.3.5: Move to Folder... for long site lists, where dragging to a folder off
+// the screen is a chore; neither it nor a drop crosses the team line
+static void TestLoginMoveToFolder()
+{
+  StoredSessionList & Sites = Configuration::Instance().StoredSessions();
+  auto Add = [&](const QString & Name)
+  {
+    auto S = std::make_shared<SessionData>();
+    S->Name = Name;
+    S->HostName = QStringLiteral("h.example.com");
+    S->FSProtocol = fsSFTP;
+    Sites.Add(S);
+  };
+  Add(QStringLiteral("Clients/Acme/web1"));
+  Add(QStringLiteral("Clients/Beta/api"));
+  Add(QStringLiteral("Team: Ops/db"));
+  auto Todo = std::make_shared<SessionData>();
+  Todo->Name = QStringLiteral("Clients/Acme/todo");
+  Todo->NoteOnly = true;
+  Todo->Note = QStringLiteral("call them");
+  Sites.Add(Todo);
+  LoginDialog Dialog(Sites);
+  Dialog.resize(960, 640);
+  Dialog.show();
+  QCoreApplication::processEvents();
+  auto * Tree = Dialog.findChild<QTreeWidget *>();
+  QAction * Move = nullptr;
+  for (QAction * A : Dialog.findChildren<QAction *>())
+  {
+    if (A->text() == QStringLiteral("&Move to Folder...")) Move = A;
+  }
+  CHECK((Tree != nullptr) && (Move != nullptr));
+  if ((Tree == nullptr) || (Move == nullptr))
+  {
+    return;
+  }
+  auto Select = [&](const QString & Leaf)
+  {
+    const QList<QTreeWidgetItem *> Found = Tree->findItems(Leaf, Qt::MatchExactly | Qt::MatchRecursive);
+    CHECK(!Found.isEmpty());
+    if (!Found.isEmpty()) Tree->setCurrentItem(Found.first());
+    QCoreApplication::processEvents();
+  };
+  auto MoveTo = [&](const QString & Folder)
+  {
+    OnModal(Named(QStringLiteral("MoveToFolderDialog")), [Folder](QWidget * W)
+    {
+      auto * Combo = W->findChild<QComboBox *>(QStringLiteral("MoveToFolder"));
+      QPushButton * Button = FindButton(W, QStringLiteral("Move"));
+      CHECK((Combo != nullptr) && (Button != nullptr));
+      if (Combo != nullptr) Combo->setCurrentText(Folder);
+      if (Button != nullptr) Button->click(); else W->close();
+    });
+    Move->trigger();
+    ProcessEvents(200);
+  };
+  auto ExpectError = [&]()
+  {
+    OnModal([](QWidget * W) { return W->objectName() != QStringLiteral("MoveToFolderDialog"); }, [](QWidget * W) { W->close(); });
+  };
+  // the dialog offers this person's folders, with the site's own one selected
+  Select(QStringLiteral("web1"));
+  CHECK(Move->isEnabled());
+  {
+    QStringList Offered;
+    QString Current;
+    OnModal(Named(QStringLiteral("MoveToFolderDialog")), [&Offered, &Current](QWidget * W)
+    {
+      auto * Combo = W->findChild<QComboBox *>(QStringLiteral("MoveToFolder"));
+      CHECK(Combo != nullptr);
+      if (Combo != nullptr)
+      {
+        for (int Index = 0; Index < Combo->count(); Index++) Offered.append(Combo->itemText(Index));
+        Current = Combo->currentText();
+      }
+      W->close();
+    });
+    Move->trigger();
+    ProcessEvents(200);
+    CHECK_EQ(Current, QStringLiteral("Clients/Acme"));
+    CHECK(Offered.contains(QStringLiteral("Clients")) && Offered.contains(QStringLiteral("Clients/Acme")) && Offered.contains(QStringLiteral("Clients/Beta")));
+    CHECK(!Offered.contains(QStringLiteral("Team: Ops")));
+    CHECK(Sites.FindByName(QStringLiteral("Clients/Acme/web1")) != nullptr);
+  }
+  // into an existing folder, a new one, and the top level; the site stays selected
+  MoveTo(QStringLiteral("Clients/Beta"));
+  CHECK((Sites.FindByName(QStringLiteral("Clients/Beta/web1")) != nullptr) && (Sites.FindByName(QStringLiteral("Clients/Acme/web1")) == nullptr));
+  CHECK((Tree->currentItem() != nullptr) && (Tree->currentItem()->text(0) == QStringLiteral("web1")));
+  MoveTo(QStringLiteral("Archive/2026/"));
+  CHECK(Sites.FindByName(QStringLiteral("Archive/2026/web1")) != nullptr);
+  MoveTo(QString());
+  CHECK(Sites.FindByName(QStringLiteral("web1")) != nullptr);
+  // not into a team's folder (Share with Team does that), nor out of one (Stop Sharing)
+  ExpectError();
+  MoveTo(QStringLiteral("Team: Ops"));
+  CHECK((Sites.FindByName(QStringLiteral("web1")) != nullptr) && (Sites.FindByName(QStringLiteral("Team: Ops/web1")) == nullptr));
+  Select(QStringLiteral("db"));
+  CHECK(Move->isEnabled());
+  ExpectError();
+  MoveTo(QStringLiteral("Clients"));
+  CHECK((Sites.FindByName(QStringLiteral("Team: Ops/db")) != nullptr) && (Sites.FindByName(QStringLiteral("Clients/db")) == nullptr));
+  // within the team it is a plain move
+  MoveTo(QStringLiteral("Team: Ops/eu"));
+  CHECK(Sites.FindByName(QStringLiteral("Team: Ops/eu/db")) != nullptr);
+  // a note item: its folder is picked while it is edited, and Save moves it
+  {
+    auto * Edit = Dialog.findChild<QPushButton *>(QStringLiteral("NoteEdit"));
+    auto * Save = Dialog.findChild<QPushButton *>(QStringLiteral("NoteSave"));
+    auto * Folder = Dialog.findChild<QComboBox *>(QStringLiteral("NoteFolder"));
+    CHECK((Edit != nullptr) && (Save != nullptr) && (Folder != nullptr));
+    if ((Edit != nullptr) && (Save != nullptr) && (Folder != nullptr))
+    {
+      Select(QStringLiteral("todo"));
+      CHECK(!Folder->isVisible());
+      Edit->click();
+      QCoreApplication::processEvents();
+      CHECK(Folder->isVisible());
+      CHECK_EQ(Folder->currentText(), QStringLiteral("Clients/Acme"));
+      QStringList Offered;
+      for (int Index = 0; Index < Folder->count(); Index++) Offered.append(Folder->itemText(Index));
+      CHECK(Offered.contains(QStringLiteral("Clients/Beta")) && !Offered.contains(QStringLiteral("Team: Ops")));
+      Folder->setCurrentText(QStringLiteral("Clients/Beta"));
+      Save->click();
+      ProcessEvents(100);
+      std::shared_ptr<SessionData> Moved = Sites.FindByName(QStringLiteral("Clients/Beta/todo"));
+      CHECK((Moved != nullptr) && Moved->NoteOnly && (Moved->Note == QStringLiteral("call them")));
+      CHECK(Sites.FindByName(QStringLiteral("Clients/Acme/todo")) == nullptr);
+      CHECK((Tree->currentItem() != nullptr) && (Tree->currentItem()->text(0) == QStringLiteral("todo")));
+      CHECK(!Folder->isVisible());
+    }
+  }
+  // Create Note asks for the folder too
+  {
+    QAction * NewNote = nullptr;
+    for (QAction * A : Dialog.findChildren<QAction *>())
+    {
+      if (A->text() == QStringLiteral("New &Note...")) NewNote = A;
+    }
+    CHECK(NewNote != nullptr);
+    if (NewNote != nullptr)
+    {
+      Select(QStringLiteral("api"));
+      OnModal(Named(QStringLiteral("CreateNoteDialog")), [](QWidget * W)
+      {
+        auto * Name = W->findChild<QLineEdit *>(QStringLiteral("NoteName"));
+        auto * Folder = W->findChild<QComboBox *>(QStringLiteral("NoteFolder"));
+        QPushButton * Create = FindButton(W, QStringLiteral("Create"));
+        CHECK((Name != nullptr) && (Folder != nullptr) && (Create != nullptr));
+        // the selected site's folder is offered first
+        if (Folder != nullptr) CHECK_EQ(Folder->currentText(), QStringLiteral("Clients/Beta"));
+        if (Name != nullptr) Name->setText(QStringLiteral("wifi"));
+        if (Folder != nullptr) Folder->setCurrentText(QStringLiteral("Archive"));
+        if (Create != nullptr) Create->click(); else W->close();
+      });
+      NewNote->trigger();
+      ProcessEvents(200);
+      std::shared_ptr<SessionData> Wifi = Sites.FindByName(QStringLiteral("Archive/wifi"));
+      CHECK((Wifi != nullptr) && Wifi->NoteOnly);
+      // (it is being edited now)
+      if (auto * Cancel = Dialog.findChild<QPushButton *>(QStringLiteral("NoteCancel"))) Cancel->click();
+      QCoreApplication::processEvents();
+    }
+  }
+  Dialog.reject();
+  for (const QString & Name : {QStringLiteral("web1"), QStringLiteral("Clients/Beta/api"), QStringLiteral("Team: Ops/eu/db"),
+    QStringLiteral("Clients/Beta/todo"), QStringLiteral("Archive/wifi")})
+  {
+    Sites.Remove(Name);
+  }
+}
+
 static void TestLoginNote()
 {
   StoredSessionList & Sites = Configuration::Instance().StoredSessions();
@@ -1338,11 +1509,11 @@ static void TestLoginNote()
   CHECK(NewNote != nullptr);
   if (NewNote != nullptr)
   {
-    OnModal(IsA<QInputDialog>(), [](QWidget * W)
+    OnModal(Named(QStringLiteral("CreateNoteDialog")), [](QWidget * W)
     {
-      auto * Input = qobject_cast<QInputDialog *>(W);
-      Input->setTextValue(QStringLiteral("Office/Network"));
-      Input->accept();
+      // (a name with a slash still makes a folder)
+      W->findChild<QLineEdit *>(QStringLiteral("NoteName"))->setText(QStringLiteral("Office/Network"));
+      qobject_cast<QDialog *>(W)->accept();
     });
     NewNote->trigger();
     QCoreApplication::processEvents();
@@ -1438,18 +1609,19 @@ static void TestLoginNote()
     QCoreApplication::processEvents();
     CHECK_EQ(Memo->toPlainText(), Typed);
     // cancelling the name keeps the text
-    OnModal(IsA<QInputDialog>(), [](QWidget * W) { qobject_cast<QInputDialog *>(W)->reject(); });
+    OnModal(Named(QStringLiteral("CreateNoteDialog")), [](QWidget * W) { qobject_cast<QDialog *>(W)->reject(); });
     Save->click();
     QCoreApplication::processEvents();
     CHECK(IsNewNoteSelected(Tree) && (Memo->toPlainText() == Typed));
     // the name starts as the first line
     QString Offered;
-    OnModal(IsA<QInputDialog>(), [&Offered](QWidget * W)
+    OnModal(Named(QStringLiteral("CreateNoteDialog")), [&Offered](QWidget * W)
     {
-      auto * Input = qobject_cast<QInputDialog *>(W);
-      Offered = Input->textValue();
-      Input->setTextValue(QStringLiteral("Office/Wi-Fi"));
-      Input->accept();
+      auto * Name = W->findChild<QLineEdit *>(QStringLiteral("NoteName"));
+      Offered = Name->text();
+      Name->setText(QStringLiteral("Wi-Fi"));
+      W->findChild<QComboBox *>(QStringLiteral("NoteFolder"))->setCurrentText(QStringLiteral("Office"));
+      qobject_cast<QDialog *>(W)->accept();
     });
     Save->click();
     QCoreApplication::processEvents();
@@ -1489,6 +1661,7 @@ int main(int argc, char ** argv)
 
   TestHistory();
   TestLoginNote();
+  TestLoginMoveToFolder();
   TestHelp();
   TestAbout();
   TestOpenDirectory();

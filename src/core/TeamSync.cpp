@@ -203,6 +203,7 @@ void TeamSync::LoadStates()
     S.NeedsPush = File.ReadRaw(Section, QStringLiteral("NeedsPush")) == QStringLiteral("1");
     S.AllowEmpty = File.ReadRaw(Section, QStringLiteral("AllowEmpty")) == QStringLiteral("1");
     S.Moves = MapOfJson(File.ReadRaw(Section, QStringLiteral("Moves")));
+    S.Origins = MapOfJson(File.ReadRaw(Section, QStringLiteral("Origins")));
     S.ConflictVersion = File.ReadRaw(Section, QStringLiteral("ConflictVersion")).toLongLong();
     S.EmptyConflict = File.ReadRaw(Section, QStringLiteral("EmptyConflict")) == QStringLiteral("1");
     S.PinVersion = File.ReadRaw(Section, QStringLiteral("PinVersion")).toLongLong();
@@ -259,6 +260,7 @@ void TeamSync::SaveStates()
     File.WriteRaw(Section, QStringLiteral("NeedsPush"), It->NeedsPush ? QStringLiteral("1") : QStringLiteral("0"));
     File.WriteRaw(Section, QStringLiteral("AllowEmpty"), It->AllowEmpty ? QStringLiteral("1") : QStringLiteral("0"));
     File.WriteRaw(Section, QStringLiteral("Moves"), JsonOfMap(It->Moves));
+    File.WriteRaw(Section, QStringLiteral("Origins"), JsonOfMap(It->Origins));
     File.WriteRaw(Section, QStringLiteral("ConflictVersion"), QString::number(It->ConflictVersion));
     File.WriteRaw(Section, QStringLiteral("EmptyConflict"), It->EmptyConflict ? QStringLiteral("1") : QStringLiteral("0"));
     File.WriteRaw(Section, QStringLiteral("PinVersion"), QString::number(It->PinVersion));
@@ -474,7 +476,8 @@ int TeamSync::RemoveTeamLocally(const QString & Uuid)
   for (const auto & Copy : Kept)
   {
     QString From = Copy->Name;
-    Copy->Name = Relative(From, Folder);
+    MakePersonal(*Copy);
+    Copy->Name = PersonalName(StateOf(Uuid), Relative(From, Folder));
     Copy->MakeUniqueIn(Sites);
     Sites.Add(Copy);
     emit SiteMoved(From, Copy->Name);
@@ -537,6 +540,25 @@ void TeamSync::FinishMoves(State & S, const QHash<QString, QString> & Committed)
       Sites.RemoveFolder(Folder);
     }
   }
+}
+
+void TeamSync::MakePersonal(SessionData & Site) const
+{
+  // (by the site's name: it is still the team's at this point)
+  Site.Note = NoteOf(Site).Text;
+  Site.PrivateNote.clear();
+  Site.NoteShared = false;
+  Site.NoteTeamEdit = false;
+  Site.NoteId.clear();
+  Site.NoteBy.clear();
+  Site.NoteAt.clear();
+}
+
+QString TeamSync::PersonalName(State & S, const QString & InTeam) const
+{
+  // renamed in the team meanwhile, or shared before 1.3.5: its place in the team
+  QString Origin = S.Origins.take(InTeam);
+  return Origin.isEmpty() ? InTeam : Origin;
 }
 
 void TeamSync::ApplyName(const QString & Uuid, const QString & Name)
@@ -728,10 +750,16 @@ bool TeamSync::Apply(const QString & Uuid, const Verified & Snapshot, QString & 
   for (const auto & Copy : Kept)
   {
     QString From = Copy->Name;
-    Copy->Name = Relative(From, Folder);
+    MakePersonal(*Copy);
+    Copy->Name = PersonalName(S, Relative(From, Folder));
     Copy->MakeUniqueIn(Sites);
     Sites.Add(Copy);
     emit SiteMoved(From, Copy->Name);
+  }
+  // an origin is kept as long as the team site is here (under the name it was shared as)
+  for (auto It = S.Origins.begin(); It != S.Origins.end(); )
+  {
+    It = (Sites.FindByName(Folder + QLatin1Char('/') + It.key()) != nullptr) ? std::next(It) : S.Origins.erase(It);
   }
   // A move whose site is not in the team after all stays a personal site
   for (auto It = S.Moves.begin(); It != S.Moves.end(); )
@@ -2271,6 +2299,14 @@ void TeamSync::Forget(const QString & Uuid, bool KeepSites, const Done & Callbac
       QString Plain = Name;
       Plain.replace(QLatin1Char('/'), QLatin1Char('-'));
       Plain.replace(QLatin1Char('\\'), QLatin1Char('-'));
+      // their notes as this person saw them: the channel goes with the team
+      for (const auto & Data : FConfig->StoredSessions().Sessions())
+      {
+        if (!Data->IsWorkspace && Belongs(Data->Name, Folder))
+        {
+          MakePersonal(*Data);
+        }
+      }
       MoveFolder(Folder, UniqueFolderLike(QStringLiteral("%1 (former team)").arg(Plain), Uuid));
     }
     else
@@ -2306,7 +2342,7 @@ void TeamSync::Leave(const QString & Uuid, const Done & Callback)
   });
 }
 
-void TeamSync::ShareFolder(const QString & Uuid, const QString & Folder, const Done & Callback)
+void TeamSync::ShareFolder(const QString & Uuid, const QString & Folder, bool Move, const Done & Callback)
 {
   QString Leaf = Folder.section(QLatin1Char('/'), -1);
   QStringList Names;
@@ -2339,8 +2375,17 @@ void TeamSync::ShareFolder(const QString & Uuid, const QString & Folder, const D
     auto Copy = std::make_shared<SessionData>(*Data);
     Copy->Name = Target + Name.mid(Folder.size());
     Copy->MakeUniqueIn(Sites);
+    if (!Move)
+    {
+      // the personal site stays under its agent name, the team's copy goes by its site name
+      AgentAccess::DropClashingAgentName(*Copy, Sites);
+    }
     Sites.Add(Copy);
-    S.Moves.insert(Name, Relative(Copy->Name, TeamFolder));
+    if (Move)
+    {
+      S.Moves.insert(Name, Relative(Copy->Name, TeamFolder));
+    }
+    S.Origins.insert(Relative(Copy->Name, TeamFolder), Name);
     Count++;
   }
   if (Count == 0)
@@ -2420,6 +2465,8 @@ void TeamSync::ShareSites(const QString & Uuid, const QStringList & Names, const
       // The personal site goes when the commit succeeded, not before
       S.Moves.insert(Name, Relative(Copy->Name, TeamFolder));
     }
+    // Stop Sharing, Keep My Copy brings it back where it was
+    S.Origins.insert(Relative(Copy->Name, TeamFolder), Name);
     Count++;
   }
   if (Count == 0)
@@ -2468,13 +2515,17 @@ void TeamSync::Unshare(const QString & Uuid, const QStringList & Names, bool Kee
     Callback(false, QStringLiteral("The selected sites are not shared in this team."));
     return;
   }
+  State & S = StateOf(Uuid);
   for (const QString & Name : Selected)
   {
     std::shared_ptr<SessionData> Data = Sites.FindByName(Name);
     if (KeepCopy)
     {
       auto Copy = std::make_shared<SessionData>(*Data);
-      Copy->Name = Relative(Name, Folder);
+      // the note as this person saw it (before the channel's copy goes below),
+      // into the folder the site was shared from
+      MakePersonal(*Copy);
+      Copy->Name = PersonalName(S, Relative(Name, Folder));
       Sites.Remove(Name);
       Copy->MakeUniqueIn(Sites);
       Sites.Add(Copy);
@@ -2482,7 +2533,13 @@ void TeamSync::Unshare(const QString & Uuid, const QStringList & Names, bool Kee
     }
     else
     {
+      S.Origins.remove(Relative(Name, Folder));
       Sites.Remove(Name);
+    }
+    // the team's channel note goes with the site
+    if (Data->NoteTeamEdit && !Data->NoteId.isEmpty())
+    {
+      DropNote(Uuid, Data->NoteId);
     }
   }
   if (!SaveSites())
@@ -2491,7 +2548,7 @@ void TeamSync::Unshare(const QString & Uuid, const QStringList & Names, bool Kee
     return;
   }
   // The user asked for it, even when nothing is left
-  StateOf(Uuid).AllowEmpty = true;
+  S.AllowEmpty = true;
   SaveStates();
   SyncFor(Uuid, Callback);
 }
@@ -3083,7 +3140,8 @@ TeamSync::NoteView TeamSync::NoteOf(const SessionData & Site) const
       At = Header.SavedAt;
     }
   }
-  View.Shared = !Team.isEmpty() || Site.NoteTeamEdit;
+  // shared by decision (NoteShared), or evidently: the team has a text, or edits it
+  View.Shared = Site.NoteShared || !Team.isEmpty() || Site.NoteTeamEdit;
   if (View.Shared)
   {
     View.Text = Team;
@@ -3160,6 +3218,8 @@ void TeamSync::SetNoteShared(const QString & SiteName, bool Shared, const Done &
   QString Uuid = T->Uuid;
   if (Shared)
   {
+    // shared even while empty: the checkbox stays on, and members edit it when allowed
+    Site->NoteShared = true;
     Site->Note = Site->PrivateNote;
     Site->PrivateNote.clear();
     Site->NoteBy = FAccount;
@@ -3169,6 +3229,7 @@ void TeamSync::SetNoteShared(const QString & SiteName, bool Shared, const Done &
   {
     // what the team had becomes this person's own: the others lose it
     Site->PrivateNote = NoteOf(*Site).Text;
+    Site->NoteShared = false;
     Site->Note.clear();
     Site->NoteBy.clear();
     Site->NoteAt.clear();

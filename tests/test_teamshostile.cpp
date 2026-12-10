@@ -1023,7 +1023,7 @@ static void ScenarioErrors()
   CHECK(!SyncAll(&Error));
   Srv->FailStatus.clear();
   Srv->FailStatus.insert(QStringLiteral("/sync/upload-url"), 500);
-  CHECK(!Wait([&](const auto & D) { Teams().ShareFolder(S.Uuid, QStringLiteral("Nothing"), D); }, &Error));
+  CHECK(!Wait([&](const auto & D) { Teams().ShareFolder(S.Uuid, QStringLiteral("Nothing"), true, D); }, &Error));
   CHECK(!SyncAll(&Error));
   Srv->FailStatus.clear();
   // one failing team does not stop the others, and the failure is still reported
@@ -1224,7 +1224,7 @@ static void ScenarioShareCollision()
   AddSite(S.Folder + QStringLiteral("/Shared/db"), QStringLiteral("team.internal"));
   CHECK(SyncAll());
   QString Error;
-  CHECK(Wait([&](const auto & D) { Teams().ShareFolder(S.Uuid, QStringLiteral("Shared"), D); }, &Error));
+  CHECK(Wait([&](const auto & D) { Teams().ShareFolder(S.Uuid, QStringLiteral("Shared"), true, D); }, &Error));
   CHECK(Site(S.Folder + QStringLiteral("/Shared/db"))->HostName == QStringLiteral("team.internal"));
   CHECK(Site(S.Folder + QStringLiteral("/Shared/db (1)"))->HostName == QStringLiteral("personal.internal"));
   CHECK(Site(QStringLiteral("Shared/db")) == nullptr);
@@ -2443,6 +2443,140 @@ struct Scenario
   void (*Run)();
 };
 
+// 1.3.5: Stop Sharing, Keep My Copy puts the site back in the folder it was
+// shared from, moved or copied; a site shared before that is kept, or renamed in
+// the team, lands where it was in the team
+static void ScenarioUnshareOrigin()
+{
+  Boot();
+  Setup S = OwnedTeam();
+  QString Error;
+  // moved into a subfolder of the team from two folders deep
+  AddSite(QStringLiteral("Clients/Acme/web1"));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().ShareSites(S.Uuid, {QStringLiteral("Clients/Acme/web1")}, QStringLiteral("ops"), true, D); }, &Error), Error);
+  CHECK(SyncAll());
+  CHECK(Site(QStringLiteral("Clients/Acme/web1")) == nullptr);
+  CHECK(Site(S.Folder + QStringLiteral("/ops/web1")) != nullptr);
+  // the origin is kept on disk with the team's state, not only in memory
+  {
+    // (the file is encrypted with the configuration's key)
+    IniFile States;
+    CHECK(States.Load(QFileInfo(Configuration::Instance().IniFileName()).absolutePath() + QStringLiteral("/nixscp-teams.ini")));
+    bool Found = false;
+    for (const QString & Section : States.Sections())
+    {
+      // (a base64 JSON map, as the other maps of the state)
+      QByteArray Origins = QByteArray::fromBase64(States.ReadRaw(Section, QStringLiteral("Origins")).toLatin1());
+      Found = Found || Origins.contains("\"ops/web1\":\"Clients/Acme/web1\"");
+    }
+    CHECK(Found);
+  }
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("ops/web1")}, true, D); }, &Error), Error);
+  CHECK(Site(QStringLiteral("Clients/Acme/web1")) != nullptr);
+  CHECK(Site(QStringLiteral("ops/web1")) == nullptr);
+  CHECK(Site(S.Folder + QStringLiteral("/ops/web1")) == nullptr);
+  // copied (the own copy kept): the team's copy comes back next to it
+  AddSite(QStringLiteral("Clients/Beta/api"));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().ShareSites(S.Uuid, {QStringLiteral("Clients/Beta/api")}, QString(), false, D); }, &Error), Error);
+  CHECK((Site(QStringLiteral("Clients/Beta/api")) != nullptr) && (Site(S.Folder + QStringLiteral("/api")) != nullptr));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("api")}, true, D); }, &Error), Error);
+  CHECK((Site(QStringLiteral("Clients/Beta/api")) != nullptr) && (Site(QStringLiteral("Clients/Beta/api (1)")) != nullptr));
+  CHECK(Site(QStringLiteral("api")) == nullptr);
+  // a whole folder shared: each site back to its place
+  AddSite(QStringLiteral("Prod/EU/fr1"));
+  AddSite(QStringLiteral("Prod/EU/fr2"));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().ShareFolder(S.Uuid, QStringLiteral("Prod/EU"), true, D); }, &Error), Error);
+  CHECK(SyncAll());
+  CHECK((Site(S.Folder + QStringLiteral("/EU/fr1")) != nullptr) && (Site(QStringLiteral("Prod/EU/fr1")) == nullptr));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("EU/")}, true, D); }, &Error), Error);
+  CHECK((Site(QStringLiteral("Prod/EU/fr1")) != nullptr) && (Site(QStringLiteral("Prod/EU/fr2")) != nullptr));
+  CHECK(Site(QStringLiteral("EU/fr1")) == nullptr);
+  // a folder shared with the copies kept: nothing of this person's moves, the
+  // team gets the copies, and Keep My Copy puts a copy back next to the original
+  AddSite(QStringLiteral("Prod/US/ny1"));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().ShareFolder(S.Uuid, QStringLiteral("Prod/US"), false, D); }, &Error), Error);
+  CHECK(SyncAll());
+  CHECK((Site(QStringLiteral("Prod/US/ny1")) != nullptr) && (Site(S.Folder + QStringLiteral("/US/ny1")) != nullptr));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("US/")}, true, D); }, &Error), Error);
+  CHECK((Site(QStringLiteral("Prod/US/ny1")) != nullptr) && (Site(QStringLiteral("Prod/US/ny1 (1)")) != nullptr));
+  CHECK(Site(QStringLiteral("US/ny1")) == nullptr);
+  // no origin (added in the team's folder, as before 1.3.5): its place in the team
+  AddSite(S.Folder + QStringLiteral("/legacy/old"));
+  CHECK(SyncAll());
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("legacy/old")}, true, D); }, &Error), Error);
+  CHECK(Site(QStringLiteral("legacy/old")) != nullptr);
+  // deleted instead: nothing comes back, and the origin is forgotten
+  AddSite(QStringLiteral("Clients/Gamma/x"));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().ShareSites(S.Uuid, {QStringLiteral("Clients/Gamma/x")}, QString(), true, D); }, &Error), Error);
+  CHECK(SyncAll());
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("x")}, false, D); }, &Error), Error);
+  CHECK((Site(QStringLiteral("Clients/Gamma/x")) == nullptr) && (Site(QStringLiteral("x")) == nullptr));
+  // the team has what is left, nothing else
+  FakeTeam & T = Srv->Teams[S.Uuid];
+  QString Name;
+  QStringList List;
+  CHECK(Read(T.Snapshots.value(T.Head), S.Key, Name, List));
+  CHECK_MSG(List == QStringList{QStringLiteral("db")}, List.join(QLatin1Char(',')));
+}
+
+// 1.3.5: an empty note can be the team's (the Shared checkbox used to come back
+// off, and Members edit with it), and a site that leaves the team keeps its note
+// as this person saw it: the team's, the channel's or the private one
+static void ScenarioNoteSharedEmpty()
+{
+  Boot();
+  Setup S = OwnedTeam();
+  QString Db = S.Folder + QStringLiteral("/db");
+  QString Error;
+  CHECK(!NoteIn(S.Folder).Shared);
+  CHECK(Wait([&](const auto & D) { Teams().SetNoteShared(Db, true, D); }));
+  TeamSync::NoteView V = NoteIn(S.Folder);
+  CHECK(V.Shared && V.Text.isEmpty() && V.CanEdit);
+  CHECK(Wait([&](const auto & D) { Teams().SetNoteTeamEdit(Db, true, D); }));
+  CHECK(SyncAll());
+  auto P = Pushed(S.Uuid, QStringLiteral("db"));
+  CHECK((P != nullptr) && P->NoteShared && P->NoteTeamEdit && !P->NoteId.isEmpty() && P->Note.isEmpty());
+  V = NoteIn(S.Folder);
+  CHECK(V.Shared && V.TeamEdit && V.Text.isEmpty());
+  // a member writes the first text; unshared, it is this person's private note
+  Srv->PeerNote(S.Bob, S.Uuid, P->NoteId, QStringLiteral("bob's note"));
+  CHECK(SyncAll());
+  CHECK(NoteIn(S.Folder).Text == QStringLiteral("bob's note"));
+  CHECK(Wait([&](const auto & D) { Teams().SetNoteShared(Db, false, D); }));
+  V = NoteIn(S.Folder);
+  CHECK(!V.Shared && (V.Text == QStringLiteral("bob's note")));
+  CHECK(!Site(Db)->NoteShared && !Site(Db)->NoteTeamEdit && Site(Db)->NoteId.isEmpty());
+  CHECK(SyncAll());
+  P = Pushed(S.Uuid, QStringLiteral("db"));
+  CHECK((P != nullptr) && !P->NoteShared && P->Note.isEmpty());
+  // Stop Sharing, Keep My Copy: the private note is the site's own note now
+  CHECK_MSG(SaveNoteIn(S.Folder, QStringLiteral("mine"), &Error), Error);
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("db")}, true, D); }, &Error), Error);
+  auto Mine = Site(QStringLiteral("db"));
+  CHECK(Mine != nullptr);
+  if (Mine != nullptr)
+  {
+    CHECK((Mine->Note == QStringLiteral("mine")) && Mine->PrivateNote.isEmpty() && !Mine->NoteShared && !Mine->NoteTeamEdit);
+    CHECK(Teams().NoteOf(*Mine).Text == QStringLiteral("mine"));
+  }
+  // a channel note goes with the site, as the text of this person's copy
+  AddSite(S.Folder + QStringLiteral("/db"));
+  CHECK(SyncAll());
+  CHECK(Wait([&](const auto & D) { Teams().SetNoteShared(Db, true, D); }));
+  CHECK(Wait([&](const auto & D) { Teams().SetNoteTeamEdit(Db, true, D); }));
+  CHECK(SyncAll());
+  P = Pushed(S.Uuid, QStringLiteral("db"));
+  CHECK((P != nullptr) && !P->NoteId.isEmpty());
+  Srv->PeerNote(S.Bob, S.Uuid, P->NoteId, QStringLiteral("bob again"));
+  CHECK(SyncAll());
+  CHECK(!Srv->Teams[S.Uuid].Notes.isEmpty());
+  Sites().Remove(QStringLiteral("db"));
+  CHECK_MSG(Wait([&](const auto & D) { Teams().Unshare(S.Uuid, {QStringLiteral("db")}, true, D); }, &Error), Error);
+  Mine = Site(QStringLiteral("db"));
+  CHECK((Mine != nullptr) && (Mine->Note == QStringLiteral("bob again")) && !Mine->NoteTeamEdit && Mine->NoteId.isEmpty());
+  CHECK(Srv->Teams[S.Uuid].Notes.isEmpty());
+}
+
 static const Scenario Scenarios[] = {
   {"server-key", ScenarioServerKey},
   {"rotate-flag", ScenarioRotateFlag},
@@ -2510,6 +2644,8 @@ static const Scenario Scenarios[] = {
   {"notes-member", ScenarioNotesMember},
   {"notes-forged", ScenarioNotesForged},
   {"notes-admin", ScenarioNotesAdmin},
+  {"unshare-origin", ScenarioUnshareOrigin},
+  {"note-shared-empty", ScenarioNoteSharedEmpty},
 };
 
 int main(int argc, char ** argv)

@@ -32,7 +32,7 @@ public:
   Q_INVOKABLE void forget(const QString & Uuid, bool KeepSites);
   Q_INVOKABLE void join(const QString & Code);
   // the sites of a folder of the site list move into the team
-  Q_INVOKABLE void shareFolder(const QString & Uuid, const QString & Folder);
+  Q_INVOKABLE void shareFolder(const QString & Uuid, const QString & Folder, bool Move);
   // Role: admin or member; data: the code to hand over
   Q_INVOKABLE void invite(const QString & Uuid, const QString & Role, int Days);
   // data: {uuid, list: [{id, role, expires_at...}]}

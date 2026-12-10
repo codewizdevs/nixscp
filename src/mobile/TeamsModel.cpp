@@ -65,7 +65,7 @@ void TeamsModel::remove(const QString & Uuid) { Teams().DeleteTeam(Uuid, Done(QS
 void TeamsModel::leave(const QString & Uuid) { Teams().Leave(Uuid, Done(QStringLiteral("leave"))); }
 void TeamsModel::forget(const QString & Uuid, bool KeepSites) { Teams().Forget(Uuid, KeepSites, Done(QStringLiteral("forget"))); }
 void TeamsModel::join(const QString & Code) { Teams().JoinWithCode(Code.trimmed(), Done(QStringLiteral("join"))); }
-void TeamsModel::shareFolder(const QString & Uuid, const QString & Folder) { Teams().ShareFolder(Uuid, Folder, Done(QStringLiteral("share"))); }
+void TeamsModel::shareFolder(const QString & Uuid, const QString & Folder, bool Move) { Teams().ShareFolder(Uuid, Folder, Move, Done(QStringLiteral("share"))); }
 void TeamsModel::revokeInvite(const QString & Uuid, const QString & Id) { Teams().RevokeInvite(Uuid, Id, Done(QStringLiteral("revoke"))); }
 void TeamsModel::setRole(const QString & Uuid, const QString & User, const QString & Role) { Teams().SetRole(Uuid, User, Role, Done(QStringLiteral("role"))); }
 void TeamsModel::removeMember(const QString & Uuid, const QString & User) { Teams().RemoveMember(Uuid, User, Done(QStringLiteral("removeMember"))); }

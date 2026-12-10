@@ -353,12 +353,16 @@ Page {
         modal: true
         title: qsTr("Share \"%1\"?").arg(folder)
         standardButtons: Dialog.Cancel | Dialog.Yes
-        Label {
+        ColumnLayout {
             width: shareDialog.availableWidth
-            wrapMode: Text.Wrap
-            text: qsTr("Its sites (with their passwords) move into \"%1\" and every member gets them. Proxy, tunnel and command settings stay on this phone.").arg(page.team.folder || "")
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Its sites (with their passwords) go into \"%1\" and every member gets them. Proxy, tunnel and command settings stay on this phone.").arg(page.team.folder || "")
+            }
+            CheckBox { id: shareFolderKeep; checked: true; text: qsTr("Keep my own copies as well") }
         }
-        onAccepted: teams.shareFolder(page.team.uuid, folder)
+        onAccepted: teams.shareFolder(page.team.uuid, folder, !shareFolderKeep.checked)
     }
 
     // pick one of your own sites to share

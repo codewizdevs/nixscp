@@ -22,8 +22,9 @@ Teams made with an earlier version of NixSCP are not carried over: create the te
    - In **Teams > Manage Teams...**, select the team and use **Share Sites...** (tick any of your sites) or
      **Share Folder...**.
 
-   Shared sites appear in the site tree under **Team: &lt;team name&gt;**. When you share single sites you can keep
-   your own copy as well; otherwise the site moves into the team's folder.
+   Shared sites appear in the site tree under **Team: &lt;team name&gt;**. When you share single sites, **Keep my own
+   copy in my sites as well** is ticked: your site stays where it is and the team gets a copy. Untick it to move the
+   site into the team's folder instead (one copy, the shared one).
 3. On the **Members** tab, click **Invite...**, choose the role and how long the code is valid, and click
    **Create Code**. Send the code privately (chat, in person): whoever has it can join.
 4. The colleague chooses **Teams > Join Team with Code...** and enters the code. The team's sites appear in their site
@@ -68,7 +69,7 @@ The **Teams window** lists your teams on the left. For the selected team:
 
 | Part | What it does |
 |---|---|
-| Shared Sites | Everything the team shares, as a tree. **Share Sites...** (tick any of your sites), **Share Folder...**, **Stop Sharing...** for the selected sites or folders. |
+| Shared Sites | Everything the team shares, as a tree. **Share Sites...** (tick any of your sites), **Share Folder...**, **Stop Sharing...** for the selected sites or folders. Both share dialogs keep your own copies unless you untick **Keep my own copy**. |
 | Members | Everyone in the team with role, join date and key fingerprint, and your own fingerprint; **Invite...**, **Make Admin**, **Make Member**, **Remove...**. |
 | Invites | Pending invite codes (owners and admins); **New Invite...**, **Revoke**. |
 | Team menu | **Rename...**; **Restore from History...**; **Delete Team...** (owner) or **Leave Team...** (everyone else). |
@@ -79,7 +80,8 @@ Owners and admins can stop sharing any site or folder of a team: in the Teams wi
 Login dialog (select a team site > **Stop Sharing...**, or right-click > **Stop Sharing with Team...**), or from the
 **Teams** menu for the current site. Choose:
 
-- **Stop Sharing, Keep My Copy**: the site moves back to your own sites (with its password).
+- **Stop Sharing, Keep My Copy**: the site moves back to your own sites (with its password), into the folder you
+  shared it from. Its note stays as you saw it: the team's, or your private one.
 - **Stop Sharing and Delete**: the site is deleted.
 
 Either way the members lose it at their next sync (within about a minute while NixSCP runs). Stopping a share does

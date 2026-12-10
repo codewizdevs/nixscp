@@ -145,6 +145,7 @@ void SessionData::Default()
   Ftps = ftpsNone;
   IsWorkspace = false;
   NoteOnly = false;
+  NoteShared = false;
   NoteTeamEdit = false;
   Link.clear();
   NameOverride.clear();
@@ -592,6 +593,7 @@ void SessionData::Load(IniStorage & Storage)
 
   IsWorkspace = Storage.ReadBool(QStringLiteral("IsWorkspace"), IsWorkspace);
   NoteOnly = Storage.ReadBool(QStringLiteral("NoteOnly"), NoteOnly);
+  NoteShared = Storage.ReadBool(QStringLiteral("NoteShared"), NoteShared);
   NoteTeamEdit = Storage.ReadBool(QStringLiteral("NoteTeamEdit"), NoteTeamEdit);
   NoteId = Storage.ReadString(QStringLiteral("NoteId"), NoteId);
   NoteBy = Storage.ReadString(QStringLiteral("NoteBy"), NoteBy);
@@ -827,6 +829,7 @@ void SessionData::Save(IniStorage & Storage, const SessionData * Default) const
 
   WRITE_DATA(Bool, IsWorkspace);
   WRITE_DATA(Bool, NoteOnly);
+  WRITE_DATA(Bool, NoteShared);
   WRITE_DATA(Bool, NoteTeamEdit);
   WRITE_DATA(String, NoteId);
   WRITE_DATA(String, NoteBy);
@@ -1526,6 +1529,7 @@ QStringList SessionData::RawSettingsForUrl() const
   Copy.Note = FactoryDefaults.Note;
   // notes are no connection settings: never in a URL
   Copy.NoteOnly = FactoryDefaults.NoteOnly;
+  Copy.NoteShared = FactoryDefaults.NoteShared;
   Copy.NoteTeamEdit = FactoryDefaults.NoteTeamEdit;
   Copy.NoteId = FactoryDefaults.NoteId;
   Copy.NoteBy = FactoryDefaults.NoteBy;
@@ -1961,6 +1965,7 @@ void StoredSessionList::SetDefaultSettings(const SessionData & Value)
   NewDefaults->Name = DefaultName;
   NewDefaults->IsWorkspace = false;
   NewDefaults->NoteOnly = false;
+  NewDefaults->NoteShared = false;
   NewDefaults->NoteTeamEdit = false;
   NewDefaults->NoteId.clear();
   NewDefaults->NoteBy.clear();

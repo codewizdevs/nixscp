@@ -155,6 +155,10 @@ private:
   QCheckBox * NoteAgentWriteCheck;
   QLabel * NoteInfo;
   QPushButton * NoteEditButton;
+  // the folder of a note item, changed while the note is edited
+  QLabel * NoteFolderLabel;
+  QComboBox * NoteFolderCombo;
+  bool NoteFolderChanged() const;
   QPushButton * NoteSaveButton;
   QPushButton * NoteCancelButton;
   // the note of a stored site is edited and saved on its own (not with the site)
@@ -219,6 +223,7 @@ private:
   QAction * SetDefaultSessionAction;
   QAction * DesktopIconAction;
   QAction * RenameSessionAction;
+  QAction * MoveToFolderAction;
   QAction * NewSessionFolderAction;
   QAction * NewNoteAction;
   QAction * RunPageantAction;
@@ -337,12 +342,16 @@ private:
   void RenameSessionActionExecute();
   void SessionTreeEdited(QTreeWidgetItem * Node);
   void NewSessionFolderActionExecute();
+  void MoveToFolderActionExecute();
+  void MoveSessionToFolder(const std::shared_ptr<SessionData> & Session, const QString & Folder);
   void NewNoteActionExecute();
   // the New Note entry: a note typed first, named when it is saved
   QString FNewNoteText;
   void LoadNewNote();
   void SaveNewNote();
-  QString AskNoteName(const QString & Default);
+  QString AskNoteName(const QString & Folder, const QString & Name);
+  // the folders of the site tree on Side of the team line (all when AllSides), in the tree's order
+  QStringList FolderChoices(const QString & Side, bool AllSides) const;
   static QIcon NoteItemIcon();
   void CloneToNewSite();
   void ResetNewSessionActionExecute();

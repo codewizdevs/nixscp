@@ -87,9 +87,9 @@ public:
   // it leaves this computer and stays away until an invite brings it back.
   // KeepSites: its sites stay as a plain folder of this person's
   void Forget(const QString & Uuid, bool KeepSites, const Done & Callback);
-  // Shares the sites of a local folder with the team (as a subfolder); they
-  // leave the folder once the team has them
-  void ShareFolder(const QString & Uuid, const QString & Folder, const Done & Callback);
+  // Shares the sites of a local folder with the team (as a subfolder); Move:
+  // they leave the folder once the team has them, otherwise the team gets copies
+  void ShareFolder(const QString & Uuid, const QString & Folder, bool Move, const Done & Callback);
   // The team's shared sites, relative to its folder ("sub/site"), sorted
   QStringList SharedSites(const QString & Uuid) const;
   // Shares personal sites (stored names) with the team, under Subfolder when
@@ -180,6 +180,9 @@ private:
     bool NeedsPush = false;    // a first snapshot or a decision to push is waiting
     bool AllowEmpty = false;   // the user removed the last sites on purpose
     QHash<QString, QString> Moves;   // personal site to delete, its name in the team
+    // Team site (relative name) to the personal site it was shared from: Stop
+    // Sharing, Keep My Copy puts it back in that folder
+    QHash<QString, QString> Origins;
     qint64 ConflictVersion = 0;      // the head the conflict was told for
     bool EmptyConflict = false;
     // Highest verified state: anything below it is a rollback
@@ -329,6 +332,11 @@ private:
   int RemoveTeamLocally(const QString & Uuid);
   void ForgetTeam(const QString & Uuid, bool Ignore = false);
   void FinishMoves(State & S, const QHash<QString, QString> & Committed);
+  // A team site about to become this person's own: its note as this person saw
+  // it (shared, the channel's or the private one) becomes the site's note
+  void MakePersonal(SessionData & Site) const;
+  // Where a site that leaves the team goes: the folder it was shared from
+  QString PersonalName(State & S, const QString & InTeam) const;
   // Saves the configuration after a change of team sites and tells the
   // open site lists (Login dialog) to reload them
   bool SaveSites();

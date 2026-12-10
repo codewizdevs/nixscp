@@ -288,7 +288,7 @@ Page {
                 wrapMode: Text.Wrap
                 text: qsTr("Every member of the team gets this site with its stored password.")
             }
-            CheckBox { id: shareKeep; text: qsTr("Keep my own copy as well") }
+            CheckBox { id: shareKeep; checked: true; text: qsTr("Keep my own copy as well") }
         }
         onAccepted: {
             page.teamAction = shareKeep.checked ? "stays" : "gone"
