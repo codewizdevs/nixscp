@@ -97,7 +97,7 @@ Download the package for your distribution from the [latest release](../../relea
 | Fedora 42 / 43 | `nixscp-<version>.fc42.x86_64.rpm` / `.fc43` |
 | Other distributions (Ubuntu 24.04+, Linux Mint, Arch, openSUSE…) | `NixSCP-<version>-x86_64.AppImage` |
 | Windows 10 / 11 (64-bit) | `NixSCP-<version>-setup.exe` (installer) or `NixSCP-<version>-windows-x64.zip` (portable) |
-| macOS 12 or newer (Apple Silicon and Intel) | `NixSCP-<version>-macos-universal.dmg` (not signed yet, see below) |
+| macOS 12 or newer (Apple Silicon and Intel) | `NixSCP-<version>-macos-universal.dmg` (not signed yet, see below), or Homebrew: `brew install --cask codewizdevs/nixscp/nixscp` |
 | Android 9 or newer (64-bit ARM phones and tablets) | `NixSCP-<version>-android-arm64.apk` (not on Google Play yet, see below) |
 
 ```bash
@@ -112,7 +112,7 @@ On Windows, the installer can add `nixscp-cli` to `PATH`; the portable zip runs 
 
 Typing `nixscp` in a terminal does nothing on macOS, or with the AppImage or the Windows zip, until the program is on your `PATH`: see [docs/command-line.md](docs/command-line.md).
 
-**macOS (new, not signed yet):** open the `.dmg` and drag NixSCP to Applications. The app is not yet signed with an Apple Developer ID or notarized (we are working on it), so macOS blocks the first start: right-click NixSCP › **Open** › **Open**, or System Settings › Privacy & Security › **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NixSCP.app`). The source code it is built from is right here, and the build runs on GitHub Actions, so you can review both. Settings are stored in `~/Library/Application Support/NixSCP`. For Agent Access and scripts, link the command line tools: `sudo ln -sf /Applications/NixSCP.app/Contents/MacOS/NixSCP /usr/local/bin/nixscp` (and `nixscp-cli` likewise).
+**macOS (not signed yet):** with [Homebrew](https://brew.sh), `brew install --cask codewizdevs/nixscp/nixscp` installs the app and puts `nixscp` and `nixscp-cli` on your `PATH`; `brew upgrade --cask nixscp` updates it (the [tap](https://github.com/codewizdevs/homebrew-nixscp) follows the releases). Without Homebrew, open the `.dmg` and drag NixSCP to Applications. Either way, the app is not yet signed with an Apple Developer ID or notarized (we are working on it), so macOS blocks the first start: right-click NixSCP › **Open** › **Open**, or System Settings › Privacy & Security › **Open Anyway** (or `xattr -dr com.apple.quarantine /Applications/NixSCP.app`). The source code it is built from is right here, and the build runs on GitHub Actions, so you can review both. Settings are stored in `~/Library/Application Support/NixSCP`. For Agent Access and scripts, link the command line tools: `sudo ln -sf /Applications/NixSCP.app/Contents/MacOS/NixSCP /usr/local/bin/nixscp` (and `nixscp-cli` likewise).
 
 **Android (new):** a companion app for phones and tablets on the same core: saved sites with search and favourites, the phone's files and the server's side by side (two panes on foldables and tablets), a transfer queue that keeps going in the background, a terminal (top, htop, vi), an editor, SSH keys, and NixSCP Pro sync, encryption and Teams. It is not on Google Play yet: download the `.apk` on the phone, open it and allow installing from this source when Android asks. Updates install over it the same way. Details: [packaging/android/README.md](packaging/android/README.md).
 

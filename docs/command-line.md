@@ -36,6 +36,9 @@ the prompt can come back before the output; press Enter if the output seems to b
 
 ## macOS
 
+Installed with Homebrew (`brew install --cask codewizdevs/nixscp/nixscp`), both `nixscp` and
+`nixscp-cli` are already on the `PATH`; nothing more to do.
+
 The `.dmg` installs `NixSCP.app`, and nothing is placed on the `PATH`. The programs are inside the app:
 `/Applications/NixSCP.app/Contents/MacOS/NixSCP` (the `nixscp` program) and `.../MacOS/nixscp-cli`. Link them once:
 
