@@ -19,6 +19,10 @@
 #include <cstdio>
 #include <memory>
 
+#ifndef Q_OS_WIN
+#include <unistd.h>
+#endif
+
 static int Failures = 0;
 
 #define CHECK(Cond) \
@@ -122,6 +126,37 @@ static void TestIniStorage()
 }
 
 //---------------------------------------------------------------------------
+// A save that fails says why, and what to do about a denied write (WinSCP
+// issue 2487 follow-up: help when access is denied while writing an INI file)
+static void TestSaveError(const QString & Dir)
+{
+  std::printf("[save error: the reason and the hint]\n");
+  QString Folder = Dir + QStringLiteral("/sealed");
+  CHECK(QDir().mkpath(Folder));
+  QFile::setPermissions(Folder, QFileDevice::ReadOwner | QFileDevice::ExeOwner);
+  IniFile Ini;
+  Ini.WriteRaw(QStringLiteral("Test"), QStringLiteral("Key"), QStringLiteral("value"));
+  QString Error;
+  bool Ok = Ini.Save(Folder + QStringLiteral("/nixscp.ini"), &Error);
+#ifndef Q_OS_WIN
+  // root writes anywhere
+  if (geteuid() != 0)
+  {
+    CHECK(!Ok && Error.contains(QStringLiteral("writable for your user")));
+    if (Ok || !Error.contains(QStringLiteral("writable for your user")))
+    {
+      std::printf("  error text: %s\n", Error.toUtf8().constData());
+    }
+  }
+#endif
+  if (!Ok)
+  {
+    CHECK(!Error.isEmpty());
+  }
+  QFile::setPermissions(Folder, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+  CHECK(Ini.Save(Folder + QStringLiteral("/nixscp.ini"), &Error));
+}
+
 static void TestCryptography()
 {
   // IsValidPassword
@@ -557,6 +592,10 @@ int main(int argc, char * argv[])
   Child = QCoreApplication::applicationFilePath();
 
   TestIniStorage();
+  {
+    QTemporaryDir SaveDir;
+    TestSaveError(SaveDir.path());
+  }
   TestCryptography();
   QString Dir = Root->path();
   TestMultiInstance(Dir);

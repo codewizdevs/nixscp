@@ -68,7 +68,8 @@ or copy it into `.claude/skills/nixscp/` of one project. The text works as instr
 ### list_sites
 
 No arguments. Lists the sites the agent may use: `name`, `host`, `user`, `port`, `permissions` and `approval`
-(`ask` or `none`), as text and as `structuredContent` `{"sites": [...]}`.
+(`ask` or `none`), plus `allowed_until` while a timed approval lets calls run without asking, as text and as
+`structuredContent` `{"sites": [...]}`.
 
 ### run_command
 
@@ -137,9 +138,27 @@ the note first and keep what is still true.
 Interactive shells and tunnels are only available through the command line (`nixscp --connect <site>` and
 `nixscp --tunnel`), not as MCP tools.
 
+### request_access
+
+Asks you to let the agent's calls on a site run without a question for each, for a time. One question instead of one
+per call; the agent should ask for what the work needs, not the maximum.
+
+| Argument | Required | Description |
+|---|---|---|
+| `site` | yes | Site name exactly as returned by `list_sites` |
+| `hours` | yes | How long, 1 to 24; fractions allowed (0.5 = 30 minutes) |
+
+The question in NixSCP names the time asked for; you can allow it, answer 1 hour, 24 hours or Always instead, or deny (a
+tool error).
+Result: text with the time, and `structuredContent` `{"site": "...", "allowed_until": "<ISO 8601>", "seconds_left": n,
+"always": false}`. For a site set to **Allowed without asking**, `"always": true` and nothing is asked. Asking for
+less than the time already left is answered without a question. You can extend or end any approval under
+**Commands > Agent Approvals...** in NixSCP.
+
 ## Approval and long calls
 
 On sites set to **Ask me each time**, a tool call waits until you answer in NixSCP. If you deny it, the tool
-returns an error: "The user denied the request in NixSCP."
+returns an error: "The user denied the request in NixSCP." For a series of calls, `request_access` asks you once for a
+time window instead, with the same choices.
 
 See also: [Agent Access](agent-access.md) for permissions, command rules, recordings and the security model.

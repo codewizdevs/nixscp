@@ -1,6 +1,7 @@
 // Port of WinSCP source/forms/NonVisual.{cpp,dfm}: the action list
 // (captions, 'Short|Long' hints, Commander shortcuts) and the menu builders
 #include "gui/AgentAccessDialog.h"
+#include "gui/AgentApprovalsDialog.h"
 #include "gui/TeamsDialog.h"
 #include "gui/TunnelsDialog.h"
 #include "gui/CloudSyncUi.h"
@@ -412,6 +413,7 @@ void CommanderActions::CreateActions()
   Add("ClearCachesAction", "Clea&r Caches", "Clear directory listing and directory changes caches", ssWindow);
   // NixSCP Agent Access (gui/AgentAccessDialog.h)
   Add("TunnelsAction", "&Manage Tunnels...", "Forward ports through the SSH connection of your sites (start, stop, edit)", ssWindow);
+  Add("AgentApprovalsAction", "Agent A&pprovals...", "See which sites agents may use without asking right now, and extend, end or make permanent such an approval", ssWindow);
   Add("AgentAccessLogAction", "A&gent Access Log...", "Show which programs used your sites through Agent Access", ssWindow);
   Add("AgentSessionsAction", "Agent &Sessions...", "Show the recorded agent sessions (commands and their output)", ssWindow);
   Add("AgentAccessHelpAction", "Agent Access &Help", "How AI agents and other programs use your sites without their passwords", ssWindow);
@@ -940,6 +942,7 @@ void CommanderWindow::ConnectActions()
   A.On("PuttyAction", [this]() { OpenInPutty(); });
   A.On("ClearCachesAction", [this]() { ClearCaches(); });
   A.On("TunnelsAction", [this]() { TunnelsDialog::Execute(this); });
+  A.On("AgentApprovalsAction", [this]() { AgentApprovalsDialog::Execute(this); });
   A.On("AgentAccessLogAction", [this]() { AgentAccessDialog::ShowLog(this); });
   A.On("AgentSessionsAction", [this]() { AgentAccessDialog::ShowSessions(this); });
   A.On("AgentAccessHelpAction", [this]() { AgentAccessDialog::ShowHelp(this); });
@@ -1141,6 +1144,7 @@ void CommanderWindow::CreateMenus()
     CA::Item(QStringLiteral("ConsoleAction")),
     CA::Item(QStringLiteral("PuttyAction")),
     CA::Separator(),
+    CA::Item(QStringLiteral("AgentApprovalsAction")),
     CA::Item(QStringLiteral("AgentAccessLogAction")),
     CA::Item(QStringLiteral("AgentSessionsAction")),
     CA::Item(QStringLiteral("AgentAccessHelpAction")),

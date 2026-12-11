@@ -12,6 +12,7 @@
 #include "core/IniStorage.h"
 #include "core/SessionData.h"
 #include "gui/AgentAccessDialog.h"
+#include "gui/AgentApprovalsDialog.h"
 #include "gui/AgentBroker.h"
 #include "gui/TunnelsDialog.h"
 
@@ -35,7 +36,12 @@
 #include <QScreen>
 #include <QTableWidget>
 #include <QTcpSocket>
+#include <QGroupBox>
+#include <QMessageBox>
 #include <QTemporaryDir>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <QTest>
 #include <QThread>
 #include <QTimer>
 
@@ -177,21 +183,35 @@ static bool Click(QDialog * Box, const QString & Caption)
   return false;
 }
 
+// Pictures of the windows for a look at them: NIXSCP_TEST_SHOTS=<folder>
+static void Shot(QWidget * Window, const QString & Name)
+{
+  QString Dir = qEnvironmentVariable("NIXSCP_TEST_SHOTS");
+  if (!Dir.isEmpty() && (Window != nullptr))
+  {
+    Window->grab().save(Dir + QLatin1Char('/') + Name + QStringLiteral(".png"));
+  }
+}
+
 // Answers the next prompt with the button captioned Caption
-static void Answer(const QString & Caption)
+static void Answer(const QString & Caption, const QString & ShotName = QString())
 {
   auto * Timer = new QTimer();
-  QObject::connect(Timer, &QTimer::timeout, Timer, [Timer, Caption]()
+  QObject::connect(Timer, &QTimer::timeout, Timer, [Timer, Caption, ShotName]()
   {
     if (QDialog * Box = OpenPrompt())
     {
+      if (!ShotName.isEmpty())
+      {
+        Shot(Box, ShotName);
+      }
       if (Click(Box, Caption))
       {
         Timer->deleteLater();
       }
     }
   });
-  Timer->start(30);
+  Timer->start(ShotName.isEmpty() ? 30 : 400);
 }
 
 static QByteArray AuditLog()
@@ -638,7 +658,7 @@ static void TestPrompts(const QString & Folder)
   CHECK(VisibleText(QStringLiteral("a\x1b[2Jb"), true) == QStringLiteral("a\\x1b[2Jb"));
 
   // approval still works: once, and for a while
-  Answer(QStringLiteral("Allow once"));
+  Answer(QStringLiteral("Allow once"), QStringLiteral("request"));
   Result R = Connect(QStringLiteral("ask"), QStringLiteral("big 3"));
   CHECK_MSG((R.Code == 0) && (R.Out.size() == 3), R.Text());
   Answer(QStringLiteral("Deny"));
@@ -659,7 +679,389 @@ static void TestPrompts(const QString & Folder)
   CHECK(SettingsConfirmed(*Forever));
   R = Connect(QStringLiteral("forever"), QStringLiteral("big 3"));
   CHECK_MSG(R.Code == 0, R.Text());
+
+  // The question while another dialog is open (the site list, Preferences): its
+  // buttons must take clicks without closing that dialog first. A dialog's exec()
+  // is application-modal and Qt drops input to every other window, so the clicks
+  // here go the way of the window system, where that check sits; Click() above
+  // would not notice.
+  auto RealClick = [](QWidget * Window, QAbstractButton * Button)
+  {
+    QPoint Pos = Button->mapTo(Window, Button->rect().center());
+    QTest::mouseClick(Window->windowHandle(), Qt::LeftButton, Qt::NoModifier, Pos);
+  };
+  auto ButtonOf = [](QDialog * Box, const QString & Caption) -> QAbstractButton *
+  {
+    for (QAbstractButton * Button : Box->findChildren<QAbstractButton *>())
+    {
+      if (Button->text() == Caption)
+      {
+        return Button;
+      }
+    }
+    return nullptr;
+  };
+  AddSite(QStringLiteral("behind"), amAsk, apAll);
+  QDialog SiteList;
+  SiteList.setWindowTitle(QStringLiteral("Login"));
+  auto * Other = new QPushButton(QStringLiteral("Other"), &SiteList);
+  int OtherClicks = 0;
+  QObject::connect(Other, &QPushButton::clicked, Other, [&OtherClicks]() { OtherClicks++; });
+  SiteList.setWindowModality(Qt::ApplicationModal);
+  SiteList.show();
+  Pump(200);
+  for (bool DialogFirst : {true, false})
+  {
+    // the dialog is open when the question comes, and the other way round
+    if (!DialogFirst)
+    {
+      SiteList.hide();
+      Pump(100);
+    }
+    QProcess Client;
+    Client.start(GClient, {QStringLiteral("--connect"), QStringLiteral("behind"), QStringLiteral("--cmd"), QStringLiteral("big 1")});
+    CHECK(WaitFor([]() { return OpenPrompt() != nullptr; }, 15000));
+    Pump(300);
+    if (!DialogFirst)
+    {
+      SiteList.show();
+      Pump(300);
+    }
+    // the dialog itself is not blocked by the question
+    int Before = OtherClicks;
+    RealClick(&SiteList, Other);
+    Pump(100);
+    CHECK_MSG(OtherClicks == Before + 1, QStringLiteral("the dialog does not take clicks while a question is open (dialog first: %1)").arg(DialogFirst));
+    QDialog * Box = OpenPrompt();
+    QAbstractButton * Deny = (Box != nullptr) ? ButtonOf(Box, QStringLiteral("Deny")) : nullptr;
+    CHECK(Deny != nullptr);
+    if (Deny != nullptr)
+    {
+      RealClick(Box, Deny);
+    }
+    CHECK_MSG(WaitFor([]() { return OpenPrompt() == nullptr; }, 3000),
+      QStringLiteral("the question does not take clicks while a modal dialog is open (dialog first: %1)").arg(DialogFirst));
+    if (OpenPrompt() != nullptr)
+    {
+      Click(OpenPrompt(), QStringLiteral("Deny"));
+    }
+    CHECK(WaitFor([&Client]() { return Client.state() == QProcess::NotRunning; }, 15000));
+    CHECK(Client.exitCode() == 255);
+  }
+  SiteList.close();
   Q_UNUSED(Folder);
+}
+
+// Timed approvals: nixscp --allow (a program asks for a time window), what
+// --list and the MCP tool say, the broker's API, and the windows that show and
+// change the approvals (Agent Approvals, the site's Agent Access dialog, the
+// status bar)
+static void TestAllow()
+{
+  auto Site = AddSite(QStringLiteral("window"), amAsk, apAll);
+  auto SecondsLeft = [](const QString & Name) { return QDateTime::currentDateTimeUtc().secsTo(AgentBroker::AllowedUntil(Name)); };
+
+  // what the client refuses itself: no question
+  Result R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("25h")});
+  CHECK_MSG((R.Code == 255) && R.Err.contains("24 hours"), R.Text());
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("soon")});
+  CHECK_MSG((R.Code == 255) && R.Err.contains("not a duration"), R.Text());
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window")});
+  CHECK_MSG((R.Code == 255) && R.Err.contains("Usage"), R.Text());
+  CHECK(OpenPrompt() == nullptr);
+
+  // two hours asked, one given: the shorter button
+  Answer(QStringLiteral("1 hour"));
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("2h"), QStringLiteral("--json")});
+  CHECK_MSG(R.Code == 0, R.Text());
+  QJsonObject Answered = QJsonDocument::fromJson(R.Out).object();
+  QDateTime Until = QDateTime::fromString(Answered.value(QStringLiteral("allowed_until")).toString(), Qt::ISODate);
+  qint64 Left = QDateTime::currentDateTime().secsTo(Until);
+  CHECK_MSG((Left > 3500) && (Left <= 3600) && !Answered.value(QStringLiteral("always")).toBool(), R.Text());
+  CHECK(Answered.value(QStringLiteral("seconds_left")).toInteger() > 3500);
+  CHECK(AgentBroker::AllowedUntil(QStringLiteral("window")).isValid());
+  bool Listed = false;
+  for (const AgentBroker::Approval & A : AgentBroker::Approvals())
+  {
+    // the answer carries whole seconds
+    Listed = Listed || ((A.Site == QStringLiteral("window")) && A.Origin.contains(QStringLiteral("program")) && (qAbs(A.Until.secsTo(Until)) <= 1));
+  }
+  CHECK(Listed);
+  // requests run without a question now
+  R = Connect(QStringLiteral("window"), QStringLiteral("big 1"));
+  CHECK_MSG(R.Code == 0, R.Text());
+  // and the listings say until when
+  R = Agent({QStringLiteral("--list"), QStringLiteral("--json")});
+  bool Shown = false;
+  for (const QJsonValue & V : QJsonDocument::fromJson(R.Out).array())
+  {
+    if (V.toObject().value(QStringLiteral("name")).toString() == QStringLiteral("window"))
+    {
+      Shown = (V.toObject().value(QStringLiteral("approval")).toString() == QStringLiteral("ask")) &&
+        (QDateTime::fromString(V.toObject().value(QStringLiteral("allowed_until")).toString(), Qt::ISODate) == Until);
+    }
+  }
+  CHECK_MSG(Shown, R.Text());
+  R = Agent({QStringLiteral("--list")});
+  CHECK_MSG(R.Out.contains("asks user (allowed until "), R.Text());
+  // less than what is left: answered without a question
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("30m")});
+  CHECK_MSG((R.Code == 0) && R.Out.contains("run without asking until"), R.Text());
+  CHECK((SecondsLeft(QStringLiteral("window")) > 3400) && (OpenPrompt() == nullptr));
+  // more: a question, answered with what was asked
+  Answer(QStringLiteral("Allow 3 hours"), QStringLiteral("allow"));
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("3h")});
+  CHECK_MSG((R.Code == 0) && R.Out.contains("3 hours from now"), R.Text());
+  CHECK((SecondsLeft(QStringLiteral("window")) > 10700) && (SecondsLeft(QStringLiteral("window")) <= 10800));
+  // denied: the approval stays as it was
+  Answer(QStringLiteral("Deny"));
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("24h")});
+  CHECK_MSG((R.Code == 255) && R.Err.contains("denied"), R.Text());
+  CHECK(SecondsLeft(QStringLiteral("window")) > 10000);
+
+  // the API behind the windows: extend adds, 24 hours is the most, revoke ends
+  AgentBroker::Extend(QStringLiteral("window"), 3600, QStringLiteral("test"));
+  CHECK((SecondsLeft(QStringLiteral("window")) > 14300) && (SecondsLeft(QStringLiteral("window")) <= 14400));
+  AgentBroker::Allow(QStringLiteral("window"), 20 * 3600, QStringLiteral("test"));
+  AgentBroker::Extend(QStringLiteral("window"), 10 * 3600, QStringLiteral("test"));
+  CHECK((SecondsLeft(QStringLiteral("window")) > 86300) && (SecondsLeft(QStringLiteral("window")) <= 86400));
+  CHECK(AgentBroker::Revoke(QStringLiteral("window")));
+  CHECK(!AgentBroker::AllowedUntil(QStringLiteral("window")).isValid());
+  CHECK(!AgentBroker::Revoke(QStringLiteral("window")));
+  Answer(QStringLiteral("Deny"));
+  R = Connect(QStringLiteral("window"), QStringLiteral("big 1"));
+  CHECK_MSG(R.Code == 255, R.Text());
+
+  // 24 hours and Always, as in a request window
+  Answer(QStringLiteral("24 hours"));
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window"), QStringLiteral("2h")});
+  CHECK_MSG((R.Code == 0) && (SecondsLeft(QStringLiteral("window")) > 86300), R.Text());
+  AgentBroker::Revoke(QStringLiteral("window"));
+  auto Forever2 = AddSite(QStringLiteral("window-always"), amAsk, apAll);
+  Answer(QStringLiteral("Always"));
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("window-always"), QStringLiteral("2h"), QStringLiteral("--json")});
+  CHECK_MSG((R.Code == 0) && QJsonDocument::fromJson(R.Out).object().value(QStringLiteral("always")).toBool(), R.Text());
+  CHECK((Forever2->AgentAccess == amAllow) && SettingsConfirmed(*Forever2));
+  R = Connect(QStringLiteral("window-always"), QStringLiteral("big 1"));
+  CHECK_MSG(R.Code == 0, R.Text());
+
+  // a site allowed anyway needs no approval
+  auto Open = AddSite(QStringLiteral("open"), amAllow, apAll);
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("open"), QStringLiteral("1h"), QStringLiteral("--json")});
+  CHECK_MSG((R.Code == 0) && QJsonDocument::fromJson(R.Out).object().value(QStringLiteral("always")).toBool(), R.Text());
+  R = Agent({QStringLiteral("--allow"), QStringLiteral("open"), QStringLiteral("1h")});
+  CHECK_MSG((R.Code == 0) && R.Out.contains("no approval is needed"), R.Text());
+
+  // the MCP tool
+  {
+    QProcess Mcp;
+    Mcp.start(GClient, {QStringLiteral("--mcp")});
+    CHECK(Mcp.waitForStarted(10000));
+    auto Call = [&Mcp](int Id, const QByteArray & Arguments)
+    {
+      Mcp.write("{\"jsonrpc\":\"2.0\",\"id\":" + QByteArray::number(Id) + ",\"method\":\"tools/call\",\"params\":{\"name\":\"request_access\",\"arguments\":" + Arguments + "}}\n");
+      QByteArray Out;
+      CHECK(WaitFor([&]() { Out += Mcp.readAllStandardOutput(); return Out.contains('\n'); }, 30000));
+      return Out;
+    };
+    // an hour asked for: the button is "Allow 1 hour", there is no shorter one
+    Answer(QStringLiteral("Allow 1 hour"));
+    QByteArray Reply = Call(1, "{\"site\":\"window\",\"hours\":1}");
+    CHECK_MSG(Reply.contains("\"allowed_until\"") && !Reply.contains("\"isError\":true") && Reply.contains("run without asking until"), QString::fromUtf8(Reply));
+    CHECK(SecondsLeft(QStringLiteral("window")) > 3500);
+    Reply = Call(2, "{\"site\":\"window\",\"hours\":30}");
+    CHECK_MSG(Reply.contains("\"isError\":true") && Reply.contains("24"), QString::fromUtf8(Reply));
+    Reply = Call(3, "{\"site\":\"open\",\"hours\":2}");
+    CHECK_MSG(Reply.contains("no approval is needed") && Reply.contains("\"always\":true"), QString::fromUtf8(Reply));
+    Mcp.closeWriteChannel();
+    CHECK(Mcp.waitForFinished(10000));
+  }
+  CHECK(AuditLog().contains("window\tallow\tallowed by user: 1 hour\t2 hours"));
+  CHECK(AuditLog().contains("window\tallow\tdenied: by user\t24 hours"));
+  CHECK(AuditLog().contains("open\tallow\tnot needed: allowed without asking\t1 hour"));
+
+  // the Agent Approvals window: the rows, the buttons, the empty state
+  {
+    AgentApprovalsDialog Dialog;
+    Dialog.show();
+    Pump(200);
+    auto * List = Dialog.findChild<QTreeWidget *>(QStringLiteral("ApprovalsList"));
+    auto * Empty = Dialog.findChild<QLabel *>(QStringLiteral("EmptyLabel"));
+    auto * Extend = Dialog.findChild<QPushButton *>(QStringLiteral("ExtendHourButton"));
+    auto * Day = Dialog.findChild<QPushButton *>(QStringLiteral("AllowDayButton"));
+    auto * Permanent = Dialog.findChild<QPushButton *>(QStringLiteral("MakePermanentButton"));
+    auto * Revoke = Dialog.findChild<QPushButton *>(QStringLiteral("RevokeButton"));
+    auto * RevokeAll = Dialog.findChild<QPushButton *>(QStringLiteral("RevokeAllButton"));
+    CHECK((List != nullptr) && (Empty != nullptr) && (Extend != nullptr) && (Day != nullptr) && (Permanent != nullptr) && (Revoke != nullptr) && (RevokeAll != nullptr));
+    auto Row = [List](const QString & Name) -> QTreeWidgetItem *
+    {
+      for (int I = 0; I < List->topLevelItemCount(); I++)
+      {
+        if (List->topLevelItem(I)->data(0, Qt::UserRole).toString() == Name)
+        {
+          return List->topLevelItem(I);
+        }
+      }
+      return nullptr;
+    };
+    auto Select = [List, Row](const QString & Name)
+    {
+      QTreeWidgetItem * Item = Row(Name);
+      CHECK(Item != nullptr);
+      if (Item != nullptr)
+      {
+        List->setCurrentItem(Item);
+        Item->setSelected(true);
+      }
+      Pump(50);
+    };
+    // the timed approval of "window" (an hour, from the MCP call) and the open site
+    CHECK(List->isVisible() && !Empty->isVisible());
+    CHECK_MSG((Row(QStringLiteral("window")) != nullptr) && (Row(QStringLiteral("open")) != nullptr), QStringLiteral("%1 rows").arg(List->topLevelItemCount()));
+    if (Row(QStringLiteral("window")) != nullptr)
+    {
+      CHECK(Row(QStringLiteral("window"))->text(0) == QStringLiteral("window"));
+      CHECK_MSG((Row(QStringLiteral("window"))->text(2) == QStringLiteral("1 h")) || Row(QStringLiteral("window"))->text(2).endsWith(QStringLiteral(" min")),
+        Row(QStringLiteral("window"))->text(2));
+      CHECK(Row(QStringLiteral("window"))->text(3).contains(QStringLiteral("program")));
+    }
+    if (Row(QStringLiteral("open")) != nullptr)
+    {
+      CHECK(Row(QStringLiteral("open"))->text(1).startsWith(QStringLiteral("always")));
+    }
+    // the timed one: extend, 24 hours, revoke
+    Select(QStringLiteral("window"));
+    Shot(&Dialog, QStringLiteral("approvals"));
+    CHECK(Extend->isEnabled() && Day->isEnabled() && Permanent->isEnabled() && Revoke->isEnabled() && (Revoke->text() == QStringLiteral("&Revoke")));
+    Extend->click();
+    Pump(50);
+    CHECK((SecondsLeft(QStringLiteral("window")) > 7100) && (SecondsLeft(QStringLiteral("window")) <= 7200));
+    Select(QStringLiteral("window"));
+    Day->click();
+    Pump(50);
+    CHECK(SecondsLeft(QStringLiteral("window")) > 86300);
+    Select(QStringLiteral("window"));
+    CHECK(!Extend->isEnabled() && !Day->isEnabled());
+    Revoke->click();
+    Pump(50);
+    CHECK(!AgentBroker::AllowedUntil(QStringLiteral("window")).isValid());
+    CHECK(Row(QStringLiteral("window")) == nullptr);
+    CHECK(AuditLog().contains("window\tapproval\tby user (Agent Approvals)\trevoked"));
+    // make permanent asks, then changes the setting and drops the timed approval
+    AgentBroker::Allow(QStringLiteral("window"), 3600, QStringLiteral("test"));
+    Pump(50);
+    Select(QStringLiteral("window"));
+    QTimer::singleShot(300, [&Dialog]()
+    {
+      for (QWidget * W : QApplication::topLevelWidgets())
+      {
+        auto * Box = qobject_cast<QMessageBox *>(W);
+        if ((Box != nullptr) && Box->isVisible() && (Box->parentWidget() == &Dialog))
+        {
+          Box->button(QMessageBox::Yes)->click();
+        }
+      }
+    });
+    Permanent->click();
+    Pump(600);
+    CHECK(Site->AgentAccess == amAllow);
+    CHECK(!AgentBroker::AllowedUntil(QStringLiteral("window")).isValid());
+    CHECK(SettingsConfirmed(*Site));
+    // a permanent one: the button asks again
+    Select(QStringLiteral("window"));
+    CHECK(!Extend->isEnabled() && !Permanent->isEnabled() && (Revoke->text() == QStringLiteral("&Ask me again")));
+    Revoke->click();
+    Pump(50);
+    CHECK((Site->AgentAccess == amAsk) && SettingsConfirmed(*Site));
+    CHECK(Row(QStringLiteral("window")) == nullptr);
+    CHECK(AuditLog().contains("window\tsettings\tby user (Agent Approvals)\tapproval changed to ask each time"));
+    // revoke all, and the empty state
+    AgentBroker::Allow(QStringLiteral("window"), 3600, QStringLiteral("test"));
+    AgentBroker::Allow(QStringLiteral("ask"), 3600, QStringLiteral("test"));
+    Pump(50);
+    CHECK(RevokeAll->isEnabled());
+    RevokeAll->click();
+    Pump(50);
+    CHECK(AgentBroker::Approvals().isEmpty());
+    Select(QStringLiteral("open"));
+    Revoke->click();
+    Pump(50);
+    CHECK(Open->AgentAccess == amAsk);
+    CHECK((Row(QStringLiteral("open")) == nullptr) && !RevokeAll->isEnabled());
+    // "forever" became allowed in TestPrompts; other tests left allowed sites too: only
+    // such rows remain, no timed one
+    Select(QStringLiteral("forever"));
+    Revoke->click();
+    Pump(50);
+    CHECK(Row(QStringLiteral("forever")) == nullptr);
+    bool TimedLeft = false;
+    for (int I = 0; I < List->topLevelItemCount(); I++)
+    {
+      TimedLeft = TimedLeft || List->topLevelItem(I)->data(0, Qt::UserRole + 1).toBool();
+    }
+    CHECK(!TimedLeft && (List->isVisible() != Empty->isVisible()));
+    Dialog.close();
+  }
+
+  // the site's own Agent Access dialog shows a running approval, and ends it
+  {
+    AgentBroker::Allow(QStringLiteral("window"), 3600, QStringLiteral("test"));
+    AgentAccessDialog Dialog(*Site);
+    Dialog.show();
+    Pump(200);
+    auto * Group = Dialog.findChild<QGroupBox *>(QStringLiteral("ApprovalGroup"));
+    auto * Label = Dialog.findChild<QLabel *>(QStringLiteral("ApprovalLabel"));
+    auto * Revoke = Dialog.findChild<QPushButton *>(QStringLiteral("RevokeButton"));
+    auto * Extend = Dialog.findChild<QPushButton *>(QStringLiteral("ExtendHourButton"));
+    Shot(&Dialog, QStringLiteral("agent-access"));
+    CHECK((Group != nullptr) && Group->isVisible() && (Label != nullptr) &&
+      (Label->text().contains(QStringLiteral("another 1 h")) || Label->text().contains(QStringLiteral("59 min"))));
+    if (Extend != nullptr)
+    {
+      Extend->click();
+      Pump(50);
+      CHECK(SecondsLeft(QStringLiteral("window")) > 7100);
+    }
+    if (Revoke != nullptr)
+    {
+      Revoke->click();
+      Pump(50);
+    }
+    CHECK(!AgentBroker::AllowedUntil(QStringLiteral("window")).isValid());
+    CHECK((Group != nullptr) && !Group->isVisible());
+    Dialog.reject();
+  }
+
+  // the status bar indicator follows the approvals
+  {
+    QToolButton * Indicator = AgentApprovalsDialog::CreateIndicator(nullptr);
+    // sites with Agent Access exist, some always allowed: shown, without a timer
+    CHECK_MSG(!Indicator->isHidden() && Indicator->text().contains(QStringLiteral("always allowed")) &&
+      !Indicator->text().startsWith(QStringLiteral("⏱")), Indicator->text());
+    AgentBroker::Allow(QStringLiteral("window"), 3600, QStringLiteral("test"));
+    Pump(50);
+    CHECK_MSG(!Indicator->isHidden() && Indicator->text().contains(QStringLiteral("window")) &&
+      Indicator->text().startsWith(QStringLiteral("⏱")), Indicator->text());
+    AgentBroker::Allow(QStringLiteral("ask"), 3600, QStringLiteral("test"));
+    Pump(50);
+    CHECK_MSG(Indicator->text().contains(QStringLiteral("2 sites")), Indicator->text());
+    AgentBroker::Revoke(QStringLiteral("window"));
+    AgentBroker::Revoke(QStringLiteral("ask"));
+    Pump(50);
+    CHECK_MSG(!Indicator->text().contains(QStringLiteral("window")) && Indicator->text().contains(QStringLiteral("always allowed")), Indicator->text());
+    // nothing open to agents without asking, but sites that ask: still there
+    for (const auto & Data : Configuration::Instance().StoredSessions().Sessions())
+    {
+      if (Data->AgentAccess == amAllow)
+      {
+        Data->AgentAccess = amAsk;
+      }
+    }
+    emit Configuration::Instance().StoredSessionsChanged();
+    Pump(50);
+    CHECK_MSG(!Indicator->isHidden() && (Indicator->text() == QStringLiteral("Agents: ask each time")), Indicator->text());
+    delete Indicator;
+  }
 }
 
 // X-M16: settings an agent wrote into the plain configuration file
@@ -1589,6 +1991,7 @@ int main(int argc, char ** argv)
   TestSlowReader();
   TestExitStatus();
   TestPrompts(Dir.path());
+  TestAllow();
   TestTamperedSettings();
   TestAccess(Dir.path());
   TestTunnels(LocalBase);

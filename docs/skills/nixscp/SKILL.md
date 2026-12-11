@@ -13,7 +13,7 @@ credentials and connects on the user's behalf.
 
 The `nixscp` MCP server is registered for all projects (`claude mcp add --scope user nixscp -- nixscp --mcp`).
 If its tools are available (`list_sites`, `run_command`, `download_file`, `upload_file`,
-`read_note`, `write_note`, possibly deferred: load them via ToolSearch "nixscp"), use them instead of the CLI below.
+`read_note`, `write_note`, `request_access`, possibly deferred: load them via ToolSearch "nixscp"), use them instead of the CLI below.
 Use the CLI for things the MCP tools don't cover: tunnels, streaming stdin to a remote
 command (`cat > file < local`), and tar-to-stdout folder downloads.
 
@@ -26,6 +26,8 @@ nixscp --list
 Use a site name exactly as listed (e.g. `Clients/Acme/web1`). Sites not
 listed are not available. The PERMITTED column shows what each site allows: `commands`, `files`
 (or `downloads` only), `tunnels`, `note` (read its note), `note-edit` (read and replace it).
+The APPROVAL column says `asks user` when each request waits for the user, with `(allowed until HH:MM)` while a
+time window is open (`allowed_until` in `list_sites`), or `automatic`.
 A HOST of `(note)` is a note item: no server, only a note. If a name is refused because more
 than one site has it, the message names each site's own name: pick the one whose HOST and USER
 in `--list` match the server you mean, and if you cannot tell, ask the user. If the list is empty or the command
@@ -44,6 +46,7 @@ is locked: ask the user to start/unlock it and enable Agent Access for the site.
 | Tunnel (like ssh -L) | `nixscp --tunnel "<site>" 5433:localhost:5432` (run in background) |
 | Read the site's note | `nixscp --note "<site>"` |
 | Replace the site's note | `nixscp --note-set "<site>" <file>` (or the text on stdin) |
+| Ask for a time window on an "asks user" site | `nixscp --allow "<site>" 2h` (`90m`, `1h30m`; at most `24h`) |
 
 Full reference: `nixscp --help`.
 
@@ -87,9 +90,20 @@ such as office network details.
 ## Approval-gated sites ("asks user")
 
 Each request waits until the user approves it in the NixSCP window. So:
+- For more than two or three requests, ask once for a time window first: the `request_access`
+  tool (`site`, `hours`, fractions allowed) or `nixscp --allow "<site>" 1h`. Size it to the task
+  (an hour for a look around, longer for a deploy or a migration), never the maximum by
+  default. Say what you asked for and why before the call; the user sees the time in the
+  question and may answer with that time, 1 hour, 24 hours, Always or Deny.
+- The answer tells until when requests run without asking (`allowed_until`; `list_sites`
+  shows it too). A denial is an error, not the end of the task: go on request by request.
+- When a longer task is about to outlast the window, ask again with `request_access` for the
+  time still needed; asking for less than what is left is answered without a question.
+- Never ask for more time to get around a refusal, and do not ask for a window on a site
+  whose approval is `automatic` (none is needed) or for a single request.
 - Batch read-only exploration into a few large commands (`a ; b ; c`) instead of many small
   ones, and redirect long output to a local file in the scratchpad, then read it.
-- Tell the user you are waiting for approval before sending the request.
+- Tell the user you are waiting for approval before sending a request that will ask.
 
 ## Changing files on production
 

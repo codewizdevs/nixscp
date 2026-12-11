@@ -2,8 +2,8 @@
   "repository": "winscp/winscp",
   "branch": "master",
   "nixscp_repository": "codewizdevs/nixscp",
-  "baseline": "b1f79369af92b155b6906d25f9a0dc6fb8a87fe2",
-  "baseline_date": "2026-12-07T14:47:11Z",
-  "baseline_release": "6.7.1",
+  "baseline": "d31fc6439c75e538b100c0b316c3ba21cba31f43",
+  "baseline_date": "2026-12-10T13:36:29Z",
+  "baseline_release": "6.7.2",
   "note": "NixSCP was ported from WinSCP master at 246bbd42342c (6.7 plus 7 commits); every change up to this baseline (6.7.1 and the commits after it) is reviewed and, where it applies, ported. Changes after it are reviewed through GitHub issues (tools/winscp_upstream.py, .github/workflows/winscp-upstream.yml)."
 }

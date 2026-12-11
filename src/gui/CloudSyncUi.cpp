@@ -1277,7 +1277,7 @@ public:
       Box->setTextFormat(Qt::PlainText);
       Box->setAttribute(Qt::WA_DeleteOnClose);
       Box->setWindowModality(Qt::NonModal);
-      Box->show();
+      ShowWhenNoModal(Box);
     });
     connect(&TeamSync::Instance(), &TeamSync::SitesReceived, this,
       [this](const QString & TeamName, int Added, int Removed, int Changed)

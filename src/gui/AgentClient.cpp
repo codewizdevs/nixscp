@@ -11,7 +11,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QDateTime>
 #include <QLocalSocket>
+#include <QLocale>
 #include <QTimer>
 
 #include <atomic>
@@ -269,7 +271,14 @@ private:
       switch (Type)
       {
         case frStdout:
-          WriteOut(stdout, Payload);
+          if ((FOp == QStringLiteral("allow")) && !FRequest.value(QStringLiteral("json")).toBool())
+          {
+            PrintAllow(Payload);
+          }
+          else
+          {
+            WriteOut(stdout, Payload);
+          }
           break;
         case frStderr:
           WriteOut(stderr, Payload);
@@ -342,6 +351,33 @@ private:
     }
   }
 
+  // "14:32" today, else with the date
+  static QString WhenText(const QDateTime & Until)
+  {
+    QDateTime Local = Until.toLocalTime();
+    return (Local.date() == QDate::currentDate()) ? QLocale().toString(Local.time(), QLocale::ShortFormat) :
+      QLocale().toString(Local, QLocale::ShortFormat);
+  }
+
+  // The answer to --allow, for people
+  void PrintAllow(const QByteArray & Payload)
+  {
+    QJsonObject Answer = QJsonDocument::fromJson(Payload).object();
+    QString Site = Answer.value(QStringLiteral("site")).toString();
+    QString Text;
+    if (Answer.value(QStringLiteral("always")).toBool())
+    {
+      Text = QStringLiteral("Site \"%1\" is allowed without asking (a setting of the site): no approval is needed.\n").arg(Site);
+    }
+    else
+    {
+      QDateTime Until = QDateTime::fromString(Answer.value(QStringLiteral("allowed_until")).toString(), Qt::ISODate);
+      Text = QStringLiteral("Requests for \"%1\" run without asking until %2 (%3 from now).\n").arg(Site,
+        WhenText(Until), DurationText(qMax<qint64>(60, Answer.value(QStringLiteral("seconds_left")).toInteger())));
+    }
+    WriteOut(stdout, Text.toUtf8());
+  }
+
   void PrintList(const QByteArray & Payload)
   {
     QJsonArray Sites = QJsonDocument::fromJson(Payload).array();
@@ -372,7 +408,10 @@ private:
       }
       Out += QStringLiteral("%1\t%2\t%3\t%4\n").arg(S.value(QStringLiteral("name")).toString(), Host,
         S.value(QStringLiteral("permissions")).toString(),
-        (S.value(QStringLiteral("approval")).toString() == QStringLiteral("ask")) ? QStringLiteral("asks user") : QStringLiteral("automatic")).toUtf8();
+        (S.value(QStringLiteral("approval")).toString() != QStringLiteral("ask")) ? QStringLiteral("automatic") :
+        S.contains(QStringLiteral("allowed_until")) ? QStringLiteral("asks user (allowed until %1)").arg(WhenText(
+          QDateTime::fromString(S.value(QStringLiteral("allowed_until")).toString(), Qt::ISODate))) :
+        QStringLiteral("asks user")).toUtf8();
     }
     WriteOut(stdout, Out);
   }
@@ -405,7 +444,7 @@ int Run(int argc, char * argv[], const QStringList & Arguments)
 {
   static const QStringList Commands{QStringLiteral("--list"), QStringLiteral("--connect"), QStringLiteral("--get"),
     QStringLiteral("--put"), QStringLiteral("--tunnel"), QStringLiteral("--help"), QStringLiteral("--mcp"),
-    QStringLiteral("--note"), QStringLiteral("--note-set")};
+    QStringLiteral("--note"), QStringLiteral("--note-set"), QStringLiteral("--allow")};
   if (Arguments.isEmpty() || !Commands.contains(Arguments.first()))
   {
     return -1;
@@ -459,7 +498,7 @@ int Run(int argc, char * argv[], const QStringList & Arguments)
       }
       break;
     }
-    if ((Command == QStringLiteral("--list")) && (Arg == QStringLiteral("--json")))
+    if (((Command == QStringLiteral("--list")) || (Command == QStringLiteral("--allow"))) && (Arg == QStringLiteral("--json")))
     {
       Json = true;
       continue;
@@ -571,6 +610,23 @@ int Run(int argc, char * argv[], const QStringList & Arguments)
     Request.insert(QStringLiteral("op"), QStringLiteral("note-set"));
     Request.insert(QStringLiteral("site"), Positional.at(0));
     Request.insert(QStringLiteral("text"), QString::fromUtf8(Text));
+  }
+  else if (Command == QStringLiteral("--allow"))
+  {
+    if (Positional.size() != 2)
+    {
+      return Usage(QStringLiteral("Usage: nixscp --allow <site> <duration> [--json]  (2h, 90m, 1h30m; at most 24h)"));
+    }
+    qint64 Seconds = 0;
+    QString Error;
+    if (!ParseDuration(Positional.at(1), Seconds, &Error))
+    {
+      return Usage(Error);
+    }
+    Request.insert(QStringLiteral("op"), QStringLiteral("allow"));
+    Request.insert(QStringLiteral("site"), Positional.at(0));
+    Request.insert(QStringLiteral("seconds"), Seconds);
+    Request.insert(QStringLiteral("json"), Json);
   }
   else if (Command == QStringLiteral("--tunnel"))
   {

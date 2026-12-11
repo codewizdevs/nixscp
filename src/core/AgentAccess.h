@@ -42,6 +42,13 @@ namespace AgentAccess
   // A site's note, as teams accept it: at most this many bytes of UTF-8, no
   // control characters other than line breaks and tabs
   constexpr int MaxNoteBytes = 64 * 1024;
+  // The longest a timed approval ("1 hour", "24 hours", nixscp --allow) can run
+  constexpr qint64 MaxApprovalSeconds = 24 * 60 * 60;
+  // "2 hours", "90 minutes", "1 hour 30 minutes"
+  QString DurationText(qint64 Seconds);
+  // "2h", "90m", "1h30m", "2 hours", "45 min", a bare number = hours; from one
+  // minute to MaxApprovalSeconds. False with the reason in Error.
+  bool ParseDuration(const QString & Text, qint64 & Seconds, QString * Error);
   bool NoteAcceptable(const QString & Text, QString * Reason = nullptr);
 
   enum TFrame : quint8

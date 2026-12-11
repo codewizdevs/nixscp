@@ -125,6 +125,6 @@ Bug reports and feature requests: [GitHub issues](https://github.com/codewizdevs
 ## Following WinSCP
 
 NixSCP is based on WinSCP 6.7 (`master` at `246bbd42342c`, October 2026) and includes the applicable fixes of WinSCP
-up to `b1f79369af92` (December 2026, after 6.7.1). New WinSCP changes, especially bug and
+up to `d31fc6439c75` (December 2026, after 6.7.2). New WinSCP changes, especially bug and
 security fixes, are reviewed for NixSCP: a daily job opens a GitHub issue for each new WinSCP commit and release, and
 each is ported or closed as not applicable by hand. See [upstream/README.md](../upstream/README.md).

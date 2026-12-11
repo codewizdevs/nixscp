@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(nixscp VERSION 1.3.5 LANGUAGES CXX)
+project(nixscp VERSION 1.3.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -152,6 +152,11 @@ foreach(TEST_SOURCE ${TEST_SOURCES})
     set_property(TEST ${TEST_SHORT} APPEND PROPERTY ENVIRONMENT "DYLD_LIBRARY_PATH=${LIBCRYPTO_LIBDIR}")
   endif()
 endforeach()
+if(TARGET test_agentbroker)
+  # clicks that go the way of the window system, which a modal dialog's blocking sits on
+  find_package(Qt6 REQUIRED COMPONENTS Test)
+  target_link_libraries(test_agentbroker PRIVATE Qt6::Test)
+endif()
 # The Android app's logic, linked and run on the desktop (the pages themselves need a device)
 if(TARGET test_mobile)
   enable_language(C)

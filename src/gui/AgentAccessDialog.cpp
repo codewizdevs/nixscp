@@ -1,4 +1,5 @@
 #include "gui/AgentAccessDialog.h"
+#include "gui/AgentApprovalsDialog.h"
 #include "gui/AgentBroker.h"
 #include "gui/HelpSystem.h"
 
@@ -28,6 +29,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 
 // Read-only text (agent access log and help)
@@ -177,6 +179,62 @@ AgentAccessDialog::AgentAccessDialog(SessionData & Data, QWidget * Parent) : QDi
   G->addWidget(FAgentName);
   Layout->addWidget(Group);
 
+  // A timed approval running for this site. It is kept by the broker, not in
+  // these settings, so the buttons act at once, whatever OK and Cancel do later.
+  FApprovalGroup = new QGroupBox(QStringLiteral("Approval running now"), this);
+  FApprovalGroup->setObjectName(QStringLiteral("ApprovalGroup"));
+  auto * AG = new QVBoxLayout(FApprovalGroup);
+  FApprovalLabel = new QLabel(FApprovalGroup);
+  FApprovalLabel->setObjectName(QStringLiteral("ApprovalLabel"));
+  FApprovalLabel->setWordWrap(true);
+  AG->addWidget(FApprovalLabel);
+  auto * ARow = new QHBoxLayout();
+  FExtendButton = new QPushButton(QStringLiteral("Extend by 1 &hour"), FApprovalGroup);
+  FExtendButton->setObjectName(QStringLiteral("ExtendHourButton"));
+  FExtendButton->setToolTip(QStringLiteral("One more hour on top of the time left (up to 24 hours in all)"));
+  FDayButton = new QPushButton(QStringLiteral("Allow &24 hours"), FApprovalGroup);
+  FDayButton->setObjectName(QStringLiteral("AllowDayButton"));
+  FDayButton->setToolTip(QStringLiteral("Requests run without asking for 24 hours from now"));
+  auto * RevokeButton = new QPushButton(QStringLiteral("&Revoke now"), FApprovalGroup);
+  RevokeButton->setObjectName(QStringLiteral("RevokeButton"));
+  RevokeButton->setToolTip(QStringLiteral("End the approval: the next request asks you again"));
+  for (QPushButton * B : {FExtendButton, FDayButton, RevokeButton})
+  {
+    B->setAutoDefault(false);
+    ARow->addWidget(B);
+  }
+  ARow->addStretch();
+  AG->addLayout(ARow);
+  Layout->addWidget(FApprovalGroup);
+  connect(FExtendButton, &QPushButton::clicked, this, [this]()
+  {
+    AgentBroker::Extend(FData.Name, 60 * 60, QStringLiteral("changed by you in the site's Agent Access settings"));
+    AgentAccess::AppendAudit(FData.Name, QStringLiteral("approval"), QStringLiteral("extended until %1")
+      .arg(AgentBroker::AllowedUntil(FData.Name).toLocalTime().toString(Qt::ISODate)), QStringLiteral("by user (site settings)"));
+    UpdateApproval();
+  });
+  connect(FDayButton, &QPushButton::clicked, this, [this]()
+  {
+    AgentBroker::Allow(FData.Name, AgentAccess::MaxApprovalSeconds, QStringLiteral("changed by you in the site's Agent Access settings"));
+    AgentAccess::AppendAudit(FData.Name, QStringLiteral("approval"), QStringLiteral("allowed for 24 hours, until %1")
+      .arg(AgentBroker::AllowedUntil(FData.Name).toLocalTime().toString(Qt::ISODate)), QStringLiteral("by user (site settings)"));
+    UpdateApproval();
+  });
+  connect(RevokeButton, &QPushButton::clicked, this, [this]()
+  {
+    if (AgentBroker::Revoke(FData.Name))
+    {
+      AgentAccess::AppendAudit(FData.Name, QStringLiteral("approval"), QStringLiteral("revoked"), QStringLiteral("by user (site settings)"));
+    }
+    UpdateApproval();
+  });
+  connect(AgentBroker::Notifier(), &AgentBroker::Events::ApprovalsChanged, this, &AgentAccessDialog::UpdateApproval);
+  auto * Tick = new QTimer(this);
+  Tick->setInterval(1000);
+  connect(Tick, &QTimer::timeout, this, &AgentAccessDialog::UpdateApproval);
+  Tick->start();
+  UpdateApproval();
+
   // optional command rules (default: everything allowed)
   auto * Rules = new QGroupBox(QStringLiteral("Command rules (optional)"), this);
   auto * R = new QGridLayout(Rules);
@@ -254,6 +312,23 @@ AgentAccessDialog::AgentAccessDialog(SessionData & Data, QWidget * Parent) : QDi
   connect(FAccess, &QComboBox::currentIndexChanged, this, [this]() { UpdateControls(); });
   UpdateControls();
   resize(qMax(sizeHint().width(), 520), sizeHint().height());
+}
+
+void AgentAccessDialog::UpdateApproval()
+{
+  QDateTime Until = FData.Name.isEmpty() ? QDateTime() : AgentBroker::AllowedUntil(FData.Name);
+  FApprovalGroup->setVisible(Until.isValid());
+  if (!Until.isValid())
+  {
+    return;
+  }
+  qint64 Left = QDateTime::currentDateTimeUtc().secsTo(Until);
+  FApprovalLabel->setText(QStringLiteral("Programs may use this site <b>without asking for another %1</b>, until %2. "
+    "These buttons take effect at once; the rest of this window is saved with OK.")
+    .arg(AgentApprovalsDialog::TimeLeft(Until), AgentApprovalsDialog::WhenText(Until)));
+  bool Room = (Left < AgentAccess::MaxApprovalSeconds - 60);
+  FExtendButton->setEnabled(Room);
+  FDayButton->setEnabled(Room);
 }
 
 void AgentAccessDialog::UpdateControls()

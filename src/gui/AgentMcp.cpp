@@ -231,8 +231,10 @@ QJsonArray Tools()
   return QJsonArray{
     QJsonObject{{QStringLiteral("name"), QStringLiteral("list_sites")},
       {QStringLiteral("description"), QStringLiteral("Lists the SSH servers (sites) you may use through NixSCP: name, host, "
-        "what is permitted and whether the user approves each request. Call this first. Passwords and keys are never revealed. "
-        "Sites with \"note\" in their permissions have a note from the user: read it with read_note before working there.")},
+        "what is permitted and whether the user approves each request (approval \"ask\"; allowed_until tells until when "
+        "requests run without asking after request_access or an approval by the user). Call this first. Passwords and keys "
+        "are never revealed. Sites with \"note\" in their permissions have a note from the user: read it with read_note before "
+        "working there.")},
       {QStringLiteral("inputSchema"), Schema(QJsonObject(), {})}},
     QJsonObject{{QStringLiteral("name"), QStringLiteral("run_command")},
       {QStringLiteral("description"), QStringLiteral("Runs a shell command on a site (the user's login shell on the server, "
@@ -272,6 +274,16 @@ QJsonArray Tools()
         {QStringLiteral("site"), Site},
         {QStringLiteral("text"), Prop(QStringLiteral("string"), QStringLiteral("The complete new note"))},
       }, {QStringLiteral("site"), QStringLiteral("text")})}},
+    QJsonObject{{QStringLiteral("name"), QStringLiteral("request_access")},
+      {QStringLiteral("description"), QStringLiteral("Asks the user to let your calls on a site run without a question for "
+        "each, for a number of hours (up to 24). Use it once before a series of calls on a site whose approval is \"ask\", "
+        "instead of making the user approve every call; ask for what the work needs, not the maximum. The user may allow a "
+        "shorter time or deny (an error). Returns until when calls run without asking; list_sites shows it as allowed_until. "
+        "A site whose approval is \"none\" needs no request.")},
+      {QStringLiteral("inputSchema"), Schema(QJsonObject{
+        {QStringLiteral("site"), Site},
+        {QStringLiteral("hours"), Prop(QStringLiteral("number"), QStringLiteral("How long, in hours: 1 to 24, fractions allowed (0.5 = 30 minutes)"))},
+      }, {QStringLiteral("site"), QStringLiteral("hours")})}},
   };
 }
 
@@ -402,6 +414,35 @@ QJsonObject CallTool(const QString & Name, const QJsonObject & Args)
       return TextResult(R.Error, true);
     }
     return TextResult(QStringLiteral("The note of %1 was saved (%2 bytes).").arg(Str("site")).arg(Str("text").toUtf8().size()), false);
+  }
+  if (Name == QStringLiteral("request_access"))
+  {
+    qint64 Seconds = qRound64(Args.value(QStringLiteral("hours")).toDouble(0) * 3600);
+    if (Str("site").isEmpty() || (Seconds < 60) || (Seconds > AgentAccess::MaxApprovalSeconds))
+    {
+      return TextResult(QStringLiteral("Give \"site\" and \"hours\": from one minute (0.017) to 24."), true);
+    }
+    Outcome R = Request(QJsonObject{{QStringLiteral("op"), QStringLiteral("allow")}, {QStringLiteral("site"), Str("site")},
+      {QStringLiteral("seconds"), Seconds}}, QByteArray(), QString(), 4096);
+    if (!R.Error.isEmpty())
+    {
+      return TextResult(R.Error, true);
+    }
+    QJsonObject Answer = QJsonDocument::fromJson(R.Stdout).object();
+    QString Text;
+    if (Answer.value(QStringLiteral("always")).toBool())
+    {
+      Text = QStringLiteral("Site %1 is allowed without asking (a setting of the site): no approval is needed.").arg(Str("site"));
+    }
+    else
+    {
+      Text = QStringLiteral("Calls on %1 run without asking until %2 (%3 from now).").arg(Str("site"),
+        Answer.value(QStringLiteral("allowed_until")).toString(),
+        AgentAccess::DurationText(qMax<qint64>(60, Answer.value(QStringLiteral("seconds_left")).toInteger())));
+    }
+    QJsonObject Result = TextResult(Text, false);
+    Result.insert(QStringLiteral("structuredContent"), Answer);
+    return Result;
   }
   return QJsonObject();
 }

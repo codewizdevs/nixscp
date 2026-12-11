@@ -2,6 +2,7 @@
 // forms/NonVisual.cpp (command handlers) and windows/TerminalManager.cpp
 // (tabs, local browser tabs). Actions, menus, toolbars and popups are built
 // in gui/CommanderActions.cpp.
+#include "gui/AgentApprovalsDialog.h"
 #include "gui/TunnelsDialog.h"
 #include "gui/CommanderWindow.h"
 #include "gui/Translator.h"
@@ -1264,6 +1265,7 @@ void CommanderWindow::CreateStatusBar()
   StatusSecureLabel->setObjectName(QStringLiteral("SecurityStatusPanel"));
   StatusProtocolLabel->setObjectName(QStringLiteral("ProtocolStatusPanel"));
   StatusDurationLabel->setObjectName(QStringLiteral("DurationStatusPanel"));
+  statusBar()->addPermanentWidget(AgentApprovalsDialog::CreateIndicator(this));
   statusBar()->addPermanentWidget(TunnelsUi::CreateIndicator(this));
   statusBar()->addPermanentWidget(StatusSecureLabel);
   statusBar()->addPermanentWidget(StatusProtocolLabel);

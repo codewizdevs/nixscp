@@ -71,7 +71,7 @@ void Notify(QWidget * Window, const QString & Latest, const QUrl & Page)
       Config.Save();
     }
   });
-  Box->show();
+  ShowWhenNoModal(Box);
 }
 
 // Asks GitHub; Done gets the latest version and its page, or an error

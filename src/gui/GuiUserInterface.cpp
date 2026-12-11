@@ -161,6 +161,16 @@ void OpenBrowser(const QUrl & Url)
   }
 }
 
+void ShowWhenNoModal(QWidget * Notice)
+{
+  if (QApplication::activeModalWidget() != nullptr)
+  {
+    QTimer::singleShot(1000, Notice, [Notice]() { ShowWhenNoModal(Notice); });
+    return;
+  }
+  Notice->show();
+}
+
 void OpenHelp(const QString & HelpKeyword, QWidget * Parent, const QString & Message)
 {
   if (!HelpKeyword.isEmpty())

@@ -170,7 +170,7 @@ Optional end-to-end encrypted sync of sites, stored passwords, preferences, work
 
 ## Agent Access
 
-Let AI agents and other programs use your saved SSH sites **without ever getting their passwords or keys**. Enable it per site with **Agent Access...** in the site settings: off, allowed, or ask me each time (allow once, for 1 hour, for 24 hours, or always). The running NixSCP application makes the connection; agents only use these commands:
+Let AI agents and other programs use your saved SSH sites **without ever getting their passwords or keys**. Enable it per site with **Agent Access...** in the site settings: off, allowed, or ask me each time (allow once, for 1 hour, for 24 hours, or always). **Commands › Agent Approvals** shows what agents may use without asking right now, with the time left, and lets you extend, end or make an approval permanent; the status bar shows it too. An agent can ask for a time window itself (`nixscp --allow <site> 2h`, the MCP tool `request_access`): one question instead of one per request. The running NixSCP application makes the connection; agents only use these commands:
 
 ```bash
 nixscp --list                                    # sites the agent may use
@@ -180,10 +180,11 @@ nixscp --get web1 /var/log/app.log ./app.log     # download a file
 nixscp --put web1 ./build.tar.gz /tmp/           # upload a file
 nixscp --tunnel db1 5433:localhost:5432          # port forwarding while it runs
 nixscp --note web1                               # the site's note, when you allow it
+nixscp --allow web1 2h                           # one question for a time window instead of one per request
 nixscp --help                                    # instructions written for agents
 ```
 
-**MCP server:** `nixscp --mcp` serves the same through the Model Context Protocol (tools `list_sites`, `run_command`, `download_file`, `upload_file`, `read_note`, `write_note`), e.g. `claude mcp add nixscp -- nixscp --mcp`.
+**MCP server:** `nixscp --mcp` serves the same through the Model Context Protocol (tools `list_sites`, `run_command`, `download_file`, `upload_file`, `read_note`, `write_note`, `request_access`), e.g. `claude mcp add nixscp -- nixscp --mcp`.
 
 Everything is allowed by default; per site you can optionally:
 - choose what agents may do: commands, downloads, uploads, tunnels;
@@ -207,7 +208,7 @@ Share site folders with colleagues, end-to-end encrypted: **Pro › Teams...**. 
 
 ## Status
 
-**Version 1.3.5** for Linux, Windows, macOS and (new) Android. NixSCP ports WinSCP's features, captions, defaults and shortcuts one-to-one where they make sense on Linux and macOS. Windows-only features without a sane equivalent there (registry storage, drive letters, Windows file attributes, shell extensions) are replaced by native equivalents or removed. The macOS app is not signed by Apple yet; signing is in progress. Bug reports and feature requests are welcome in [Issues](../../issues).
+**Version 1.3.6** for Linux, Windows, macOS and (new) Android. NixSCP ports WinSCP's features, captions, defaults and shortcuts one-to-one where they make sense on Linux and macOS. Windows-only features without a sane equivalent there (registry storage, drive letters, Windows file attributes, shell extensions) are replaced by native equivalents or removed. The macOS app is not signed by Apple yet; signing is in progress. Bug reports and feature requests are welcome in [Issues](../../issues).
 
 ## FAQ
 

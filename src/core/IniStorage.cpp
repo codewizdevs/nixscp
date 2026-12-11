@@ -369,19 +369,36 @@ QByteArray IniFile::SaveToData() const
   return Out;
 }
 
-bool IniFile::Save(const QString & FileName) const
+bool IniFile::Save(const QString & FileName, QString * Error) const
 {
   QSaveFile F(FileName);
+  // the reason, and for a denied write what to do about it (WinSCP: HELP_INI_ACCESS_DENIED)
+  auto Failed = [&F, &FileName, Error]()
+  {
+    if (Error != nullptr)
+    {
+      *Error = F.errorString();
+      // QSaveFile reports a denied temporary file as a plain open error: look at the permissions
+      QFileInfo Info(FileName);
+      bool Denied = (F.error() == QFileDevice::PermissionsError) ||
+        !QFileInfo(Info.absolutePath()).isWritable() || (Info.exists() && !Info.isWritable());
+      if (Denied)
+      {
+        *Error += QStringLiteral(" Make the file and its folder writable for your user, or start NixSCP as the user that owns them.");
+      }
+    }
+    return false;
+  };
   if (!F.open(QIODevice::WriteOnly | QIODevice::Truncate))
   {
-    return false;
+    return Failed();
   }
   // the file holds (encrypted) passwords: an imported 0644 WinSCP.ini is
   // tightened to owner-only on the first save, as it is in a shared folder
   // on Windows. QSaveFile does not keep the ACL of the file it replaces
   Platform::MakePrivate(F);
   F.write(ConfigVault::ForFile(FileName, SaveToData()));
-  return F.commit();
+  return F.commit() || Failed();
 }
 
 void IniFile::Clear()

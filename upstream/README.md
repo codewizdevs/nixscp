@@ -10,9 +10,10 @@ upstream change is reviewed by hand. Detection is automatic, porting is not.
 
 - `baseline`: the last reviewed WinSCP `master` commit. NixSCP was ported
   from `246bbd42342c` (2026-10-24, WinSCP 6.7 plus 7 commits); the changes up
-  to `b1f79369af92` (2026-12-07) were reviewed for 1.3.4 and the applicable
-  ones ported.
-- `baseline_release`: the newest WinSCP release reviewed (6.7.1).
+  to `b1f79369af92` (2026-12-07) were reviewed for 1.3.4, those up to
+  `d31fc6439c75` (2026-12-10, WinSCP 6.7.2 and the commits after it) for
+  1.3.6, and the applicable ones ported.
+- `baseline_release`: the newest WinSCP release reviewed (6.7.2).
 
 ## What happens automatically
 

@@ -160,6 +160,10 @@ void ShowErrorMessage(QWidget * Parent, const QString & Message, const QString &
 void OpenHelp(const QString & HelpKeyword, QWidget * Parent = nullptr, const QString & Message = QString());
 // Opens Url in the desktop browser (or passes it to the test handler)
 void OpenBrowser(const QUrl & Url);
+// Shows a non-modal notice once no modal dialog is open: while one is (the
+// site list, Preferences), Qt gives the notice no input, so it would sit there
+// with dead buttons
+void ShowWhenNoModal(QWidget * Notice);
 // Tests: replaces opening the browser (nullptr restores QDesktopServices::openUrl)
 void SetOpenUrlHandler(std::function<void(const QUrl &)> Handler);
 

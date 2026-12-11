@@ -7,7 +7,9 @@
 
 class QCheckBox;
 class QComboBox;
+class QGroupBox;
 class QLabel;
+class QPushButton;
 class QLineEdit;
 class QPlainTextEdit;
 class SessionData;
@@ -40,7 +42,13 @@ private:
   QPlainTextEdit * FAllow;
   QPlainTextEdit * FDeny;
   QLabel * FWarning;
+  // a timed approval running for this site (the broker's, not a setting)
+  QGroupBox * FApprovalGroup;
+  QLabel * FApprovalLabel;
+  QPushButton * FExtendButton;
+  QPushButton * FDayButton;
   int FOtherPermissions = 0;
 
   void UpdateControls();
+  void UpdateApproval();
 };

@@ -28,7 +28,8 @@ public:
   bool LoadFromData(const QByteArray & Data);
   // Atomic (QSaveFile); a newly created file is readable by the owner only,
   // as it contains (obfuscated or encrypted) passwords
-  bool Save(const QString & FileName) const;
+  // Error: why it failed, with a hint when the file or folder is not writable
+  bool Save(const QString & FileName, QString * Error = nullptr) const;
   QByteArray SaveToData() const;
   void Clear();
   bool IsEmpty() const { return FSections.isEmpty(); }

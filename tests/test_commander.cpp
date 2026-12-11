@@ -248,7 +248,7 @@ static void TestStructure(CommanderWindow & Window)
   QStringList Commands = MenuItems(TopMenu(Bar, QStringLiteral("&Commands")));
   CHECK_MSG(Commands == QStringList({"&Compare Directories", "&Keep Remote Directory up to Date...", "&Synchronize...",
     "Synchronize &Browsing", "&Find Files...", "Q&ueue", "Static &Custom Commands", "-", "Open &Terminal", "Open in &PuTTY",
-    "-", "A&gent Access Log...", "Agent &Sessions...", "Agent Access &Help", "-", "Clea&r Caches", "-", "&Quit"}), Commands.join(QStringLiteral("|")));
+    "-", "Agent A&pprovals...", "A&gent Access Log...", "Agent &Sessions...", "Agent Access &Help", "-", "Clea&r Caches", "-", "&Quit"}), Commands.join(QStringLiteral("|")));
   QStringList Tabs = MenuItems(TopMenu(Bar, QStringLiteral("&Tabs")));
   CHECK_MSG(StartsWith(Tabs, QStringList({"&New Tab", "&Close Tab", "Du&plicate Tab", "&Rename Tab", "-", "C&olor", "-",
     "&Disconnect Session", "&Reconnect Session", "&Save Session as Site...", "-", "Server/Protocol &Information",

@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QDateTime>
 #include <QDialog>
+#include <QEvent>
 #include <QDir>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -39,11 +40,14 @@
 #include <libssh/libssh.h>
 #include <libssh/sftp.h>
 
+#include <algorithm>
 #include <atomic>
 #include <fcntl.h>
 #include <memory>
 
 using namespace AgentAccess;
+using AgentBroker::Approval;
+using AgentBroker::Notifier;
 
 namespace
 {
@@ -94,9 +98,11 @@ struct Request
 
   QString Forward;           // tunnel: "<local port>:<host>:<port>" or a saved forward's name
   QString Text;              // note-set: the new note
+  qint64 Seconds = 0;        // allow: how long requests should run without asking
 
   QString Detail() const
   {
+    if (Op == QStringLiteral("allow")) return DurationText(Seconds);
     if (Op == QStringLiteral("exec")) return Command;
     if (Op == QStringLiteral("tunnel")) return Forward;
     if (Op == QStringLiteral("get")) return Remote;
@@ -104,8 +110,10 @@ struct Request
     if (Op == QStringLiteral("note-set")) return QStringLiteral("%1 bytes").arg(Text.toUtf8().size());
     return QString();
   }
+  // 0: the request needs no permission of its own (allow asks about the site as a whole)
   int Permission() const
   {
+    if (Op == QStringLiteral("allow")) return 0;
     if (Op == QStringLiteral("tunnel")) return apTunnels;
     if (Op == QStringLiteral("note-get")) return apNoteRead;
     if (Op == QStringLiteral("note-set")) return apNoteWrite;
@@ -589,6 +597,13 @@ class Broker;
 // shown whole, as plain text, in a field of limited size that scrolls: neither
 // its length nor markup in it can push the dangerous part or the buttons out
 // of sight.
+//
+// Window-modal, without a parent: that blocks nothing, but keeps the question
+// clickable while an application-modal dialog (the site list, Preferences, a
+// dialog's exec()) is open. Qt gives the input to the newest modal window and
+// drops it for every non-modal one, so a plain window's buttons would be dead
+// until that dialog closes. A dialog opened after the question blocks it the
+// same way; the question then puts itself back on top of Qt's modal stack.
 class RequestPrompt : public QDialog
 {
 public:
@@ -596,9 +611,11 @@ public:
   {
     setWindowTitle(QStringLiteral("NixSCP Agent Access"));
     setWindowFlag(Qt::WindowStaysOnTopHint, true);
-    setWindowModality(Qt::NonModal);
+    setWindowModality(Qt::WindowModal);
     setWindowIcon(QApplication::windowIcon());
     setAttribute(Qt::WA_DeleteOnClose);
+    // a question without a request text would otherwise come up as a narrow strip
+    setMinimumWidth(460);
     auto * Layout = new QVBoxLayout(this);
     for (const QString & Text : {Question, What})
     {
@@ -672,9 +689,32 @@ public:
     activateWindow();
   }
 
+protected:
+  bool event(QEvent * Event) override
+  {
+    if ((Event->type() == QEvent::WindowBlocked) && !FReshowing)
+    {
+      // a modal dialog opened after the question: shown again, the question is
+      // the newest modal window and takes the input again, the dialog too
+      FReshowing = true;
+      QTimer::singleShot(0, this, [this]()
+      {
+        if (isVisible())
+        {
+          hide();
+          show();
+          raise();
+        }
+        FReshowing = false;
+      });
+    }
+    return QDialog::event(Event);
+  }
+
 private:
   QHBoxLayout * FButtons;
   QPushButton * FClicked = nullptr;
+  bool FReshowing = false;
 };
 
 // One client connection
@@ -720,6 +760,8 @@ private:
   void Decide();
   void AskSettings(const SessionData & Data);
   void AskApproval(const SessionData & Data);
+  void DecideAllow(const SessionData & Data);
+  void AnswerAllow(const SessionData & Data, const QDateTime & Until, const QString & AuditResult);
   void Authorized(const SessionData & Data);
   void SendList();
   void Start(const SessionData & Data);
@@ -765,13 +807,55 @@ public:
 
   QWidget * Window() const { return FWindow; }
   UserInterface * Gui() const { return FGui; }
+  bool Serving() const { return FServing; }
   bool AllowedUntilNow(const QString & Site) const
   {
-    return FAllowedUntil.value(Site) > QDateTime::currentDateTimeUtc();
+    return AllowedUntil(Site).isValid();
   }
-  void AllowFor(const QString & Site, qint64 Seconds)
+  // invalid when there is none (or it ran out)
+  QDateTime AllowedUntil(const QString & Site) const
   {
-    FAllowedUntil.insert(Site, QDateTime::currentDateTimeUtc().addSecs(Seconds));
+    QDateTime Until = FApprovals.value(Site).Until;
+    return (Until > QDateTime::currentDateTimeUtc()) ? Until : QDateTime();
+  }
+  void AllowFor(const QString & Site, qint64 Seconds, const QString & Origin)
+  {
+    QDateTime Now = QDateTime::currentDateTimeUtc();
+    FApprovals.insert(Site, Approval{Site, Now, Now.addSecs(qBound<qint64>(60, Seconds, MaxApprovalSeconds)), Origin});
+    emit Notifier()->ApprovalsChanged();
+  }
+  bool Revoke(const QString & Site)
+  {
+    bool Was = AllowedUntil(Site).isValid();
+    FApprovals.remove(Site);
+    if (Was)
+    {
+      emit Notifier()->ApprovalsChanged();
+    }
+    return Was;
+  }
+  // The approvals that still mean something: not run out, and for a site that
+  // still exists and still asks (one switched to always, or off, needs none)
+  QList<Approval> Approvals()
+  {
+    QList<Approval> Result;
+    QDateTime Now = QDateTime::currentDateTimeUtc();
+    const StoredSessionList & Stored = Configuration::Instance().StoredSessions();
+    for (auto I = FApprovals.begin(); I != FApprovals.end();)
+    {
+      std::shared_ptr<SessionData> Data = Stored.FindByName(I->Site);
+      if ((I->Until > Now) && (Data != nullptr) && (Data->AgentAccess == amAsk))
+      {
+        Result.append(*I);
+        ++I;
+      }
+      else
+      {
+        I = FApprovals.erase(I);
+      }
+    }
+    std::sort(Result.begin(), Result.end(), [](const Approval & A, const Approval & B) { return A.Until < B.Until; });
+    return Result;
   }
   int RunningJobs = 0;
 
@@ -780,7 +864,8 @@ private:
   GuiUserInterface * FGui;
   QLocalServer * FServer;
   std::unique_ptr<QLockFile> FLock;
-  QHash<QString, QDateTime> FAllowedUntil;
+  QHash<QString, Approval> FApprovals;
+  bool FServing = false;
 
   // One broker per user, the instance holding the lock: with it held, a socket
   // already there is what a crashed instance left, and no running one is cut off
@@ -812,6 +897,7 @@ private:
       return false;
     }
     GListenError.clear();
+    FServing = true;
     return true;
   }
 
@@ -912,6 +998,7 @@ void Connection::Read()
       FRequest.Rows = qBound(2, J.value(QStringLiteral("rows")).toInt(24), 1000);
       FRequest.Forward = J.value(QStringLiteral("forward")).toString();
       FRequest.Text = J.value(QStringLiteral("text")).toString();
+      FRequest.Seconds = J.value(QStringLiteral("seconds")).toInteger(0);
       FHaveRequest = true;
       // libssh takes C strings: a NUL (\u0000 in the JSON) would end the text
       // the server gets, after the rules, the prompt and the log saw all of it
@@ -1068,7 +1155,7 @@ bool Connection::CheckAccess(std::shared_ptr<SessionData> & Data, QString & Erro
     Error = QStringLiteral("\"%1\" is a note, not a server: only --note and --note-set work for it.").arg(FRequest.Site);
     return false;
   }
-  if (!(Data->AgentPermissions & FRequest.Permission()))
+  if ((FRequest.Permission() != 0) && !(Data->AgentPermissions & FRequest.Permission()))
   {
     Error = QStringLiteral("Site \"%1\" does not allow %2 for agents.").arg(FRequest.Site,
       (FRequest.Permission() == apTransfer) ? QStringLiteral("file transfers") :
@@ -1153,10 +1240,15 @@ bool Connection::CheckAccess(std::shared_ptr<SessionData> & Data, QString & Erro
 void Connection::Authorize()
 {
   static const QStringList Ops{QStringLiteral("list"), QStringLiteral("exec"), QStringLiteral("shell"), QStringLiteral("get"),
-    QStringLiteral("put"), QStringLiteral("tunnel"), QStringLiteral("note-get"), QStringLiteral("note-set")};
+    QStringLiteral("put"), QStringLiteral("tunnel"), QStringLiteral("note-get"), QStringLiteral("note-set"), QStringLiteral("allow")};
   if (!Ops.contains(FRequest.Op))
   {
     Fail(QStringLiteral("Unknown request."));
+    return;
+  }
+  if ((FRequest.Op == QStringLiteral("allow")) && ((FRequest.Seconds < 60) || (FRequest.Seconds > MaxApprovalSeconds)))
+  {
+    Fail(QStringLiteral("An approval runs from one minute to 24 hours."), QStringLiteral("denied: invalid duration"));
     return;
   }
   // the saved passwords must be encrypted, so that a program cannot simply
@@ -1189,6 +1281,10 @@ void Connection::Decide()
   {
     AskSettings(*Data);
   }
+  else if (FRequest.Op == QStringLiteral("allow"))
+  {
+    DecideAllow(*Data);
+  }
   else if ((Data->AgentAccess == amAsk) && !FOwner->AllowedUntilNow(Data->Name))
   {
     AskApproval(*Data);
@@ -1197,6 +1293,120 @@ void Connection::Decide()
   {
     Authorized(*Data);
   }
+}
+
+// nixscp --allow: a program asks for a time in which its requests for the site
+// run without a question each. Nothing to ask when the site is allowed anyway,
+// or already allowed for at least that long; otherwise the user decides, and
+// may give less.
+void Connection::DecideAllow(const SessionData & Data)
+{
+  if (Data.AgentAccess != amAsk)
+  {
+    AnswerAllow(Data, QDateTime(), QStringLiteral("not needed: allowed without asking"));
+    return;
+  }
+  QDateTime Until = FOwner->AllowedUntil(Data.Name);
+  QDateTime Asked = QDateTime::currentDateTimeUtc().addSecs(FRequest.Seconds);
+  if (Until.isValid() && (Until >= Asked))
+  {
+    AnswerAllow(Data, Until, QStringLiteral("not needed: already allowed until ") + Until.toLocalTime().toString(Qt::ISODate));
+    return;
+  }
+  QString State = Until.isValid() ?
+    QStringLiteral("Right now its requests run without asking for another %1 (until %2).")
+      .arg(DurationText(qMax<qint64>(60, QDateTime::currentDateTimeUtc().secsTo(Until))), QLocale().toString(Until.toLocalTime().time(), QLocale::ShortFormat)) :
+    QStringLiteral("Right now each of its requests asks you.");
+  auto * Box = new RequestPrompt((FRequest.Site == Data.Name) ?
+    QStringLiteral("A program asks to use the site \"%1\" for %2 without asking you for each request.").arg(Data.Name, DurationText(FRequest.Seconds)) :
+    QStringLiteral("A program asks to use the site \"%1\" (agents know it as \"%2\") for %3 without asking you for each request.")
+      .arg(Data.Name, FRequest.Site, DurationText(FRequest.Seconds)),
+    State + QStringLiteral(" You can allow less, and change or end an approval any time under Commands > Agent Approvals."), QString());
+  // what the program asked for, and the same choices as a request window: the
+  // user decides, the program only names what it wants
+  QPushButton * Full = Box->AddButton(QStringLiteral("Allow %1").arg(DurationText(FRequest.Seconds)),
+    QStringLiteral("Requests for this site run without asking for %1 from now").arg(DurationText(FRequest.Seconds)));
+  QPushButton * Hour = nullptr;
+  if (FRequest.Seconds > 60 * 60)
+  {
+    Hour = Box->AddButton(QStringLiteral("1 hour"), QStringLiteral("Less than asked: requests run without asking for one hour from now"));
+  }
+  QPushButton * Day = nullptr;
+  if (FRequest.Seconds < MaxApprovalSeconds)
+  {
+    Day = Box->AddButton(QStringLiteral("24 hours"), QStringLiteral("More than asked: requests run without asking for 24 hours from now "
+      "(change or end it under Commands > Agent Approvals)"));
+  }
+  QPushButton * Always = Box->AddButton(QStringLiteral("Always"), QStringLiteral("Allow requests for this site without asking from now on "
+    "(changeable in the site settings: Agent Access..., or under Commands > Agent Approvals)"));
+  Box->AddButton(QStringLiteral("Deny"), QStringLiteral("Keep asking for each request"))->setDefault(true);
+  FPrompt = Box;
+  QString AskedName = Data.Name;
+  connect(Box, &QDialog::finished, this, [this, Box, Full, Hour, Day, Always, AskedName]()
+  {
+    FPrompt.clear();
+    QPushButton * Clicked = Box->Clicked();
+    if (FInput->IsCancelled())
+    {
+      Fail(QString(), QStringLiteral("denied: the program went away"));
+      return;
+    }
+    if ((Clicked == nullptr) || ((Clicked != Full) && (Clicked != Hour) && (Clicked != Day) && (Clicked != Always)))
+    {
+      Fail(QStringLiteral("The user denied the request in NixSCP."), QStringLiteral("denied: by user"));
+      return;
+    }
+    std::shared_ptr<SessionData> Data;
+    QString Error;
+    if (!CheckAccess(Data, Error))
+    {
+      Fail(Error, QStringLiteral("denied: not allowed - ") + Error);
+      return;
+    }
+    if ((Data->Name != AskedName) || !SettingsConfirmed(*Data) || (Data->AgentAccess != amAsk))
+    {
+      Fail(QStringLiteral("The settings of the site changed while NixSCP was asking."), QStringLiteral("denied: settings changed meanwhile"));
+      return;
+    }
+    if (Clicked == Always)
+    {
+      // stored: the site is allowed without asking from now on
+      Data->AgentAccess = amAllow;
+      ConfirmSettings(*Data);
+      Configuration::Instance().Save();
+      AppendAudit(LogName(*Data), QStringLiteral("settings"), QStringLiteral("approval changed to always allow"), QStringLiteral("by user"));
+      FOwner->Revoke(Data->Name);
+      AnswerAllow(*Data, QDateTime(), QStringLiteral("allowed by user: always"));
+      return;
+    }
+    qint64 Seconds = (Clicked == Full) ? FRequest.Seconds : (Clicked == Day) ? MaxApprovalSeconds : 60 * 60;
+    FOwner->AllowFor(Data->Name, Seconds, QStringLiteral("asked for by a program, allowed by you"));
+    AnswerAllow(*Data, FOwner->AllowedUntil(Data->Name), QStringLiteral("allowed by user: ") + DurationText(Seconds));
+  });
+  Box->Ask();
+}
+
+// The answer to an allow request: JSON on standard output. Until is invalid
+// for a site allowed without asking anyway.
+void Connection::AnswerAllow(const SessionData & Data, const QDateTime & Until, const QString & AuditResult)
+{
+  if (FDone)
+  {
+    return;
+  }
+  if (!AppendAudit(LogName(Data), FRequest.Op, FRequest.Detail(), AuditResult))
+  {
+    Fail(QStringLiteral("The agent access log cannot be written, so NixSCP refuses agent requests."));
+    return;
+  }
+  QJsonObject Answer{{QStringLiteral("site"), FRequest.Site}, {QStringLiteral("always"), !Until.isValid()}};
+  if (Until.isValid())
+  {
+    Answer.insert(QStringLiteral("allowed_until"), Until.toLocalTime().toString(Qt::ISODate));
+    Answer.insert(QStringLiteral("seconds_left"), qMax<qint64>(0, qRound64(QDateTime::currentDateTimeUtc().msecsTo(Until) / 1000.0)));
+  }
+  FSocket->write(Frame(frStdout, QJsonDocument(Answer).toJson(QJsonDocument::Compact) + '\n'));
+  Finish(0);
 }
 
 void Connection::AskSettings(const SessionData & Data)
@@ -1281,8 +1491,10 @@ void Connection::AskApproval(const SessionData & Data)
     QStringLiteral("A program wants to use the site \"%1\" (agents know it as \"%2\").").arg(Data.Name, FRequest.Site),
     What, Detail);
   QPushButton * Once = Box->AddButton(QStringLiteral("Allow once"), QStringLiteral("Allow this request only"));
-  QPushButton * Hour = Box->AddButton(QStringLiteral("1 hour"), QStringLiteral("Allow requests for this site for one hour without asking"));
-  QPushButton * Day = Box->AddButton(QStringLiteral("24 hours"), QStringLiteral("Allow requests for this site for 24 hours without asking"));
+  QPushButton * Hour = Box->AddButton(QStringLiteral("1 hour"), QStringLiteral("Allow requests for this site for one hour without asking "
+    "(change or end it under Commands > Agent Approvals)"));
+  QPushButton * Day = Box->AddButton(QStringLiteral("24 hours"), QStringLiteral("Allow requests for this site for 24 hours without asking "
+    "(change or end it under Commands > Agent Approvals)"));
   QPushButton * Always = Box->AddButton(QStringLiteral("Always"), QStringLiteral("Allow requests for this site without asking from now on "
     "(changeable in the site settings: Agent Access...)"));
   // Enter or a stray key press must not approve a request
@@ -1320,11 +1532,11 @@ void Connection::AskApproval(const SessionData & Data)
     }
     if (Clicked == Hour)
     {
-      FOwner->AllowFor(Data->Name, 60 * 60);
+      FOwner->AllowFor(Data->Name, 60 * 60, QStringLiteral("allowed by you in a request window"));
     }
     else if (Clicked == Day)
     {
-      FOwner->AllowFor(Data->Name, 24 * 60 * 60);
+      FOwner->AllowFor(Data->Name, 24 * 60 * 60, QStringLiteral("allowed by you in a request window"));
     }
     else if (Clicked == Always)
     {
@@ -1362,6 +1574,14 @@ void Connection::SendList()
         (HasCommandRules(*Data) ? QStringLiteral(" (restricted commands)") : QString())},
       {QStringLiteral("approval"), ((Data->AgentAccess == amAsk) || !SettingsConfirmed(*Data)) ? QStringLiteral("ask") : QStringLiteral("none")},
     });
+    // a timed approval: requests run without asking until then
+    QDateTime Until = FOwner->AllowedUntil(Data->Name);
+    if ((Data->AgentAccess == amAsk) && Until.isValid())
+    {
+      QJsonObject Site = Sites.last().toObject();
+      Site.insert(QStringLiteral("allowed_until"), Until.toLocalTime().toString(Qt::ISODate));
+      Sites[Sites.size() - 1] = Site;
+    }
   }
   if (!AppendAudit(QString(), FRequest.Op, QString(), QStringLiteral("allowed")))
   {
@@ -1549,6 +1769,51 @@ int ActiveJobs()
 QString ListenError()
 {
   return GListenError;
+}
+
+bool Serving()
+{
+  return (GBroker != nullptr) && GBroker->Serving();
+}
+
+QList<Approval> Approvals()
+{
+  return (GBroker != nullptr) ? GBroker->Approvals() : QList<Approval>();
+}
+
+QDateTime AllowedUntil(const QString & Site)
+{
+  return (GBroker != nullptr) ? GBroker->AllowedUntil(Site) : QDateTime();
+}
+
+void Allow(const QString & Site, qint64 Seconds, const QString & Origin)
+{
+  if (GBroker != nullptr)
+  {
+    GBroker->AllowFor(Site, Seconds, Origin);
+  }
+}
+
+void Extend(const QString & Site, qint64 Seconds, const QString & Origin)
+{
+  if (GBroker != nullptr)
+  {
+    QDateTime Now = QDateTime::currentDateTimeUtc();
+    QDateTime Until = GBroker->AllowedUntil(Site);
+    qint64 Left = Until.isValid() ? Now.secsTo(Until) : 0;
+    GBroker->AllowFor(Site, qMin(Left + Seconds, MaxApprovalSeconds), Origin);
+  }
+}
+
+bool Revoke(const QString & Site)
+{
+  return (GBroker != nullptr) && GBroker->Revoke(Site);
+}
+
+Events * Notifier()
+{
+  static Events * Instance = new Events();
+  return Instance;
 }
 
 }

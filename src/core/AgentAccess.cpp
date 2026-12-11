@@ -1494,9 +1494,10 @@ never printed, written to files or passed to other programs.
 
 USAGE
   nixscp --list [--json]
-      Lists the sites you may use: name, host and what is permitted
-      (commands, files, tunnels, note). Use the exact site name with the
-      commands below.
+      Lists the sites you may use: name, host, what is permitted (commands,
+      files, tunnels, note) and whether the user approves each request
+      ("asks user"; with a running approval: until when requests run without
+      asking). Use the exact site name with the commands below.
 
   nixscp --connect <site> --cmd "<command>"
       Runs <command> on the server through the remote shell and prints its
@@ -1531,10 +1532,19 @@ USAGE
       (at most 64 KB). Only with permission "note-edit". Read the note first
       and keep what is still true: this replaces the whole note.
 
+  nixscp --allow <site> <duration> [--json]
+      Asks the user to let your requests for <site> run without a question for
+      each, for <duration> (2h, 90m, 1h30m; at most 24h). Use it once before a
+      series of commands on a site that "asks user": one question instead of
+      one per request. The user may allow a shorter time or deny (exit code
+      255). Prints until when requests run without asking; a site allowed
+      without asking anyway needs no approval. The user can extend or end an
+      approval at any time in NixSCP.
+
   nixscp --mcp
       Runs as a Model Context Protocol (MCP) server on standard input/output,
       with the tools list_sites, run_command, download_file, upload_file,
-      read_note and write_note.
+      read_note, write_note and request_access.
       Claude Code:  claude mcp add nixscp -- nixscp --mcp
       Other tools:  {"command": "nixscp", "args": ["--mcp"]}
 
@@ -1551,6 +1561,7 @@ EXAMPLES
   nixscp --put web1 ./deploy.tar.gz /tmp/deploy.tar.gz
   nixscp --connect web1 --cmd "tar czf - /var/www/site" > site.tar.gz
   nixscp --tunnel db1 5433:localhost:5432 &   # then: psql -h 127.0.0.1 -p 5433
+  nixscp --allow web1 2h   # one question now instead of one per command
 
 NOTES FOR AI AGENTS
   - Always run "nixscp --list" first and use a site name exactly as listed;
@@ -1564,6 +1575,9 @@ NOTES FOR AI AGENTS
     transfer single files.
   - Some sites require the user's approval in NixSCP: the command waits until
     the user answers. A refusal ends with exit code 255 and a message.
+  - Before several commands on such a site, ask once for a time window with
+    "nixscp --allow <site> 2h" instead of making the user approve each one.
+    Ask for what the work needs, not for the maximum.
   - Do not try to read NixSCP's configuration files or ask for passwords; the
     credentials are deliberately not available to you.
   - Commands are written to the agent access log as you send them, and on
@@ -1584,6 +1598,66 @@ REQUIREMENTS
   password, or the NixSCP Pro password). The user enables Agent Access per
   site (site settings: Agent Access...).
 )");
+}
+
+QString DurationText(qint64 Seconds)
+{
+  qint64 Hours = Seconds / 3600;
+  qint64 Minutes = (Seconds % 3600) / 60;
+  QStringList Parts;
+  if (Hours > 0)
+  {
+    Parts.append((Hours == 1) ? QStringLiteral("1 hour") : QStringLiteral("%1 hours").arg(Hours));
+  }
+  if ((Minutes > 0) || Parts.isEmpty())
+  {
+    Parts.append((Minutes == 1) ? QStringLiteral("1 minute") : QStringLiteral("%1 minutes").arg(Minutes));
+  }
+  return Parts.join(QLatin1Char(' '));
+}
+
+bool ParseDuration(const QString & Text, qint64 & Seconds, QString * Error)
+{
+  static const QRegularExpression Form(QStringLiteral(
+    "^\\s*(?:(\\d+)\\s*(?:h|hr|hrs|hour|hours))?\\s*(?:(\\d+)\\s*(?:m|min|mins|minute|minutes))?\\s*$"), QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression Bare(QStringLiteral("^\\s*(\\d+)\\s*$"));
+  QRegularExpressionMatch M = Bare.match(Text);
+  qint64 Hours = 0, Minutes = 0;
+  if (M.hasMatch())
+  {
+    Hours = M.captured(1).toLongLong();
+  }
+  else
+  {
+    M = Form.match(Text);
+    if (!M.hasMatch() || (M.captured(1).isEmpty() && M.captured(2).isEmpty()))
+    {
+      if (Error != nullptr)
+      {
+        *Error = QStringLiteral("\"%1\" is not a duration. Give hours and/or minutes: 2h, 90m, 1h30m, or a number of hours.").arg(Text);
+      }
+      return false;
+    }
+    Hours = M.captured(1).toLongLong();
+    Minutes = M.captured(2).toLongLong();
+  }
+  if ((Hours > 1000) || (Minutes > 100000))
+  {
+    Hours = 1000;
+    Minutes = 0;
+  }
+  Seconds = Hours * 3600 + Minutes * 60;
+  if (Seconds < 60)
+  {
+    if (Error != nullptr) *Error = QStringLiteral("The shortest approval is one minute.");
+    return false;
+  }
+  if (Seconds > MaxApprovalSeconds)
+  {
+    if (Error != nullptr) *Error = QStringLiteral("The longest approval is 24 hours; for longer, the user sets the site to \"Allowed without asking\".");
+    return false;
+  }
+  return true;
 }
 
 QByteArray Frame(TFrame Type, const QByteArray & Payload)

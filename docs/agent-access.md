@@ -137,13 +137,37 @@ interactive shell. The agent's command waits until you answer:
 | Button | Effect |
 |---|---|
 | **Allow once** | Runs this request only. |
-| **1 hour** | Runs it, and allows all requests for this site for one hour without asking. |
+| **1 hour** | Runs it, and allows all requests for this site for one hour without asking. Extend or end it under **Commands > Agent Approvals...** |
 | **24 hours** | The same for 24 hours. |
 | **Always** | Runs it and changes the site to **Allowed without asking** (saved; logged as a settings change). Change it back in Agent Access... |
 | **Deny** (default) | Refuses the request: the agent gets exit code 255 and "The user denied the request in NixSCP." |
 
-The 1 hour and 24 hours allowances are kept in memory only; they end when NixSCP exits. `nixscp --list` shows
-such sites with `APPROVAL` = `asks user` (`"approval": "ask"` in JSON).
+The 1 hour and 24 hours approvals are kept in memory only; they end when NixSCP exits. `nixscp --list` shows such
+a site as `asks user (allowed until 14:32)` (`"approval": "ask"` with `"allowed_until"` in JSON).
+
+## Agent Approvals: extend, end, make permanent
+
+**Commands > Agent Approvals...** lists the sites programs may use without asking right now: every timed approval with
+the time it has left and how it came about, and the sites set to **Allowed without asking**. Select one and:
+
+| Button | Effect |
+|---|---|
+| **Extend by 1 hour** | Adds an hour to the time left, 24 hours at most in all. |
+| **Allow 24 hours** | Requests run without asking for 24 hours from now. |
+| **Make permanent...** | Changes the site to **Allowed without asking**, after you confirm (saved and logged). |
+| **Revoke** | Ends the approval now; the next request asks you again. For a site allowed by its settings the button reads **Ask me again** and changes the setting back. |
+| **Revoke all timed** | Ends every timed approval. |
+| **Agent Access settings...** | The site's permissions, rules and recording. |
+
+The status bar always tells what agents may use without asking, as long as any site has Agent Access on: a timed
+approval with its time left, else the sites allowed by their settings, else "ask each time". Click it to open this
+window. The site's own **Agent Access...** dialog shows a running approval too, with the same buttons. Every change is
+written to the audit log.
+
+A program can ask for a time window itself: `nixscp --allow <site> <duration>` (or the MCP tool `request_access`) asks
+you once instead of once per request. The question names the time asked for; you can allow it, or answer with 1 hour, 24 hours, Always or Deny as
+in a request window. A program asking for less than the time already left gets its answer without a question, and a site set to
+**Allowed without asking** needs no approval at all.
 
 ## Settings prompt (master password only)
 
@@ -309,8 +333,8 @@ Access dialog warns about it, and the audit log marks such requests `allowed; no
 ## Audit log
 
 Every agent request is written to the audit log, allowed or not: listings, commands, transfers, tunnels, denials
-(with the reason), failures, and changes made from the approval window (Always). Open it with
-**Commands > Agent Access Log...**.
+(with the reason), failures, requests for a time window (`allow`), and every approval you extend, end or make
+permanent in Agent Approvals or in a site's Agent Access dialog. Open it with **Commands > Agent Access Log...**.
 
 The log is the tab-separated text file `nixscp-agent.log` next to the configuration file (columns: time, site,
 request, result, detail). It is readable by your user only and is **not** encrypted. It stores site names and the first
@@ -324,7 +348,7 @@ written for both people and AI agents. On Windows the program is `nixscp.exe` in
 
 | Command | What it does |
 |---|---|
-| `nixscp --list [--json]` | Lists the sites agents may use: name, `user@host[:port]`, what is permitted and whether you approve each request. `--json` prints an array of objects with `name`, `host`, `user`, `port`, `permissions` and `approval` (`ask` or `none`). |
+| `nixscp --list [--json]` | Lists the sites agents may use: name, `user@host[:port]`, what is permitted and whether you approve each request. `--json` prints an array of objects with `name`, `host`, `user`, `port`, `permissions` and `approval` (`ask` or `none`), plus `allowed_until` while a timed approval runs. |
 | `nixscp --connect <site> --cmd "<command>"` | Runs the command on the server through the remote login shell, without a terminal. Standard input is passed to the command; standard output and standard error come back separately; the exit code is the command's. Everything after `--cmd` is the command, so `--cmd uname -a` works too. `--cmd="<command>"` is the same (then nothing may follow it). |
 | `nixscp --connect <site>` | Opens an interactive shell. Needs a terminal (standard input must be a terminal). Refused on sites with command rules. |
 | `nixscp --get <site> <remote-file> [<local-file-or-folder>]` | Downloads one file. Without a local name, saves into the current folder. Relative remote paths and `~/...` are in the home folder. |
@@ -332,6 +356,7 @@ written for both people and AI agents. On Windows the program is `nixscp.exe` in
 | `nixscp --tunnel <site> <local-port>:<host>:<port>` | Forwards `127.0.0.1:<local-port>` to `<host>:<port>` as seen from the server (like `ssh -L`) until the command ends (Ctrl+C). The local port must be 1024 or higher. Instead of the specification you can give the name of one of the site's saved [tunnels](tunnels.md). |
 | `nixscp --note <site>` | Prints the site's note. Needs **Read note** above the site's note. |
 | `nixscp --note-set <site> [<file>]` | Replaces the site's note with the text of the file, or with standard input (at most 64 KB; an empty input clears the note). Needs **Write note**. |
+| `nixscp --allow <site> <duration> [--json]` | Asks you to let the program's requests for the site run without a question for each, for the duration (`2h`, `90m`, `1h30m`; 24 hours at most). You can allow it, answer 1 hour, 24 hours or Always instead, or deny (exit code 255). Prints until when requests run without asking; `--json` prints `site`, `allowed_until` and `seconds_left`, or `"always": true` for a site allowed without asking anyway. |
 | `nixscp --mcp` | Runs the [MCP server](mcp.md) on standard input/output. |
 | `nixscp --help` | Shows the help text. (WinSCP-compatible switches: `nixscp /help`.) |
 

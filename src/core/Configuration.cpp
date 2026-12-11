@@ -1062,14 +1062,15 @@ bool Configuration::WriteDisk(const QList<IniFile::Change> & Changes, bool Repla
     Disk.LoadFromData(DiskData);
     Disk.Apply(Changes);
   }
-  bool Result = Disk.Save(FIniFileName);
+  QString Error;
+  bool Result = Disk.Save(FIniFileName, &Error);
   if (Result)
   {
     FDiskData = Disk.SaveToData();
   }
   else
   {
-    FLastSaveError = QStringLiteral("Error writing to file \"%1\".").arg(FIniFileName);
+    FLastSaveError = QStringLiteral("Error writing to file \"%1\": %2").arg(FIniFileName, Error);
   }
   if (Locked)
   {
